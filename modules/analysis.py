@@ -480,8 +480,21 @@ def detect_anomalies(
     return list(report["items"])
 
 
+# 账单分类是原始领域值，翻译只发生在展示阶段。
+CATEGORY_SAVINGS = {
+    "餐饮": ("dining", 0.60),
+    "交通": ("transit", 0.40),
+    "购物": ("shopping", 0.50),
+    "娱乐": ("entertainment", 0.45),
+}
+
+
+def _insight_actions(i18n: I18n, key: str, **values: float) -> list[str]:
+    return [i18n.t(f"{key}.{field}", **values) for field in ("action", "follow_up")]
+
+
 def _month_over_month_insight(
-    df: pd.DataFrame, locale: str = "zh_CN"
+    df: pd.DataFrame, i18n: I18n
 ) -> SpendingInsight | None:
     """Compose insight comparing latest month to previous."""
     if df.empty:
@@ -540,98 +553,28 @@ def _month_over_month_insight(
         delta_amount=delta_amount,
         delta_pct=delta_pct,
         context=llm_context,
-        locale=locale,
+        locale=i18n.locale,
     )
 
-    # Fallback到硬编码规则（LLM失败时）
-    currency_symbol = "$" if locale == "en_US" else "¥"
     if not actions:
-        logger.info(f"LLM建议生成失败，使用fallback规则（{category}类别）")
-        if locale == "en_US":
-            if category == "餐饮":
-                monthly_save_1 = delta_amount * 0.6  # 60% can be saved by meal prep
-                monthly_save_2 = delta_amount * 0.3  # 30% by using delivery discounts
-                actions = [
-                    f"Prep lunch 2-3x/week, save ~${monthly_save_1:.0f}/month",
-                    f"Cut delivery orders, use dine-in deals, save ~${monthly_save_2:.0f}/month",
-                ]
-            elif category == "交通":
-                monthly_save = delta_amount * 0.4  # 40% by using monthly pass
-                actions = [
-                    f"Get a monthly transit pass, save ~${monthly_save:.0f}/month",
-                    "Optimize routes and combine nearby trips",
-                ]
-            elif category == "购物":
-                monthly_save = delta_amount * 0.5  # 50% by reducing impulse purchases
-                actions = [
-                    f"Use a shopping list to cut impulse buys, save ~${monthly_save:.0f}/month",
-                    "Wait for sales and avoid peak-price windows",
-                ]
-            elif category == "娱乐":
-                monthly_save = delta_amount * 0.45  # 45% by using memberships
-                actions = [
-                    f"Switch to annual memberships or bundles, save ~${monthly_save:.0f}/month",
-                    "Pick better value-for-money entertainment options",
-                ]
-            else:
-                actions = [
-                    "Review the detailed breakdown to spot savings opportunities",
-                    "Set a monthly budget for this category to control growth",
-                ]
-        else:
-            if category == "餐饮":
-                monthly_save_1 = delta_amount * 0.6  # 60% can be saved by meal prep
-                monthly_save_2 = delta_amount * 0.3  # 30% by using delivery discounts
-                actions = [
-                    f"每周自备午餐2-3次，月省约¥{monthly_save_1:.0f}",
-                    f"减少外卖订单，使用堂食优惠，月省约¥{monthly_save_2:.0f}",
-                ]
-            elif category == "交通":
-                monthly_save = delta_amount * 0.4  # 40% by using monthly pass
-                actions = [
-                    f"办理月卡或交通套餐，月省约¥{monthly_save:.0f}",
-                    "优化出行路线，合并近距离行程",
-                ]
-            elif category == "购物":
-                monthly_save = delta_amount * 0.5  # 50% by reducing impulse purchases
-                actions = [
-                    f"设置购物清单，减少冲动消费，月省约¥{monthly_save:.0f}",
-                    "等待促销活动，避免高峰期购买",
-                ]
-            elif category == "娱乐":
-                monthly_save = delta_amount * 0.45  # 45% by using memberships
-                actions = [
-                    f"使用年度会员或套餐优惠，月省约¥{monthly_save:.0f}",
-                    "选择性价比更高的娱乐活动",
-                ]
-            else:
-                # Generic recommendations for other categories
-                actions = [
-                    "分析具体支出明细，识别可优化项目",
-                    "设置该类别月度预算，控制增长趋势",
-                ]
-
-    display_category = I18n(locale).translate_category(category)
-    if locale == "en_US":
-        title = "Category Spending Change"
-        detail = (
-            f'Your "{display_category}" spending rose {delta_pct:.1f}% vs last month '
-            f"(+{currency_symbol}{delta_amount:.0f})"
+        group, rate = CATEGORY_SAVINGS.get(category, ("general", 0))
+        actions = _insight_actions(
+            i18n, f"insights.change.{group}",
+            monthly_save=delta_amount * rate, delivery_save=delta_amount * 0.30,
         )
-    else:
-        title = "分类支出变化"
-        detail = f"您本月在「{display_category}」上的支出比上月增加了 {delta_pct:.1f}%（多花{currency_symbol}{delta_amount:.0f}）"
-
     return SpendingInsight(
-        title=title,
-        detail=detail,
+        title=i18n.t("insights.change.title"),
+        detail=i18n.t(
+            "insights.change.detail", display_category=i18n.translate_category(category),
+            currency_symbol=i18n.currency_symbol, delta_amount=delta_amount, delta_pct=delta_pct,
+        ),
         actions=actions,
         delta=delta_pct,
     )
 
 
 def _recent_average_insight(
-    df: pd.DataFrame, days: int = 3, locale: str = "zh_CN"
+    df: pd.DataFrame, i18n: I18n, days: int = 3
 ) -> SpendingInsight | None:
     """Generate insight on recent rolling average spending."""
     if df.empty:
@@ -645,57 +588,21 @@ def _recent_average_insight(
         return None
 
     avg = recent["amount"].mean()
-    monthly_projected = avg * 30
-    currency_symbol = "$" if locale == "en_US" else "¥"
-
-    # Generate actionable recommendations based on daily average
-    actions = []
-    if locale == "en_US":
-        if avg > 200:  # High daily spending
-            potential_save = avg * 0.25 * 30  # 25% reduction
-            actions = [
-                f"Set a daily spending target of ${avg * 0.75:.0f}, save ${potential_save:.0f}/month",
-                "Use a spend-tracking app to monitor daily spending in real time",
-            ]
-        elif avg > 100:  # Moderate daily spending
-            actions = [
-                "Keep up the current spending level, watch for unusual large charges",
-                "Set a weekly budget reminder to avoid overspending later",
-            ]
-        else:  # Low daily spending
-            actions = [
-                "Spending is well controlled, consider investing the surplus",
-                "Build an emergency fund to improve financial resilience",
-            ]
-        title = "Recent Spending Trend"
-        detail = (
-            f"Average daily spending over the last {days} days is about "
-            f"{currency_symbol}{avg:.2f} (projects to ~{currency_symbol}{monthly_projected:.0f}/month)"
-        )
+    if avg > 200:
+        group = "high"
+    elif avg > 100:
+        group = "moderate"
     else:
-        if avg > 200:  # High daily spending
-            potential_save = avg * 0.25 * 30  # 25% reduction
-            actions = [
-                f"设置每日消费目标¥{avg * 0.75:.0f}，月省¥{potential_save:.0f}",
-                "使用消费记录App，实时追踪每日支出",
-            ]
-        elif avg > 100:  # Moderate daily spending
-            actions = [
-                "继续保持当前消费水平，关注异常大额支出",
-                "设置每周预算提醒，避免后期超支",
-            ]
-        else:  # Low daily spending
-            actions = [
-                "消费控制良好，可考虑将结余用于投资理财",
-                "建立应急基金，提升财务安全性",
-            ]
-        title = "近期开销趋势"
-        detail = f"最近 {days} 天的平均日消费约为 ¥{avg:.2f}（按此速度月消费约¥{monthly_projected:.0f}）"
-
+        group = "low"
     return SpendingInsight(
-        title=title,
-        detail=detail,
-        actions=actions,
+        title=i18n.t("insights.recent.title"),
+        detail=i18n.t(
+            "insights.recent.detail", days=days, avg=avg, currency_symbol=i18n.currency_symbol,
+            monthly_projected=avg * 30,
+        ),
+        actions=_insight_actions(
+            i18n, f"insights.recent.{group}", daily_target=avg * 0.75, potential_save=avg * 0.25 * 30,
+        ),
     )
 
 
@@ -711,6 +618,7 @@ def generate_insights(
     if df.empty:
         return []
 
+    i18n = I18n("en_US" if locale == "en_US" else "zh_CN")
     insights: List[SpendingInsight] = []
 
     totals = calculate_category_totals(transactions)
@@ -722,65 +630,27 @@ def generate_insights(
             (top_amount / total_spending * 100) if total_spending > 0 else 0
         )
 
-        # Generate actionable recommendations based on top category
-        currency_symbol = "$" if locale == "en_US" else "¥"
-        actions = []
-        if locale == "en_US":
-            if concentration_pct > 50:  # High concentration
-                potential_save = top_amount * 0.2  # 20% reduction potential
-                actions = [
-                    f"This category is {concentration_pct:.0f}% of spending; optimizing could save ${potential_save:.0f}/month",
-                    "Set a dedicated budget for this category to spread out risk",
-                ]
-            elif concentration_pct > 30:  # Moderate concentration
-                actions = [
-                    f"This category is {concentration_pct:.0f}% of spending, within a reasonable range",
-                    "Keep an eye on other categories to stay balanced",
-                ]
-            else:  # Low concentration - diversified spending
-                actions = [
-                    "Spending is well distributed and financially healthy",
-                    "Keep diversifying spending to avoid over-concentration",
-                ]
-            title = "Spending Concentration"
-            display_category = I18n(locale).translate_category(top_category)
-            detail = (
-                f'"{display_category}" is your top spending category at about '
-                f"{currency_symbol}{top_amount:.2f} ({concentration_pct:.0f}% of total spending)"
-            )
+        if concentration_pct > 50:
+            group = "high"
+        elif concentration_pct > 30:
+            group = "moderate"
         else:
-            if concentration_pct > 50:  # High concentration
-                potential_save = top_amount * 0.2  # 20% reduction potential
-                actions = [
-                    f"该类别占比{concentration_pct:.0f}%，考虑优化可月省¥{potential_save:.0f}",
-                    "制定该类别专项预算，分散消费风险",
-                ]
-            elif concentration_pct > 30:  # Moderate concentration
-                actions = [
-                    f"该类别占比{concentration_pct:.0f}%，属于合理范围",
-                    "可关注其他类别支出，保持平衡",
-                ]
-            else:  # Low concentration - diversified spending
-                actions = [
-                    "消费分布均衡，财务结构健康",
-                    "继续保持多元化消费，避免单一类别过度集中",
-                ]
-            title = "消费集中度提示"
-            detail = f"目前「{top_category}」类别的支出最高，约为 ¥{top_amount:.2f}（占总支出{concentration_pct:.0f}%）"
+            group = "low"
+        insights.append(SpendingInsight(
+            title=i18n.t("insights.concentration.title"),
+            detail=i18n.t(
+                "insights.concentration.detail", display_category=i18n.translate_category(top_category),
+                currency_symbol=i18n.currency_symbol, top_amount=top_amount, concentration_pct=concentration_pct,
+            ),
+            actions=_insight_actions(i18n, f"insights.concentration.{group}",
+                concentration_pct=concentration_pct, potential_save=top_amount * 0.20),
+        ))
 
-        insights.append(
-            SpendingInsight(
-                title=title,
-                detail=detail,
-                actions=actions,
-            )
-        )
-
-    mom_insight = _month_over_month_insight(df, locale=locale)
+    mom_insight = _month_over_month_insight(df, i18n)
     if mom_insight:
         insights.append(mom_insight)
 
-    recent_insight = _recent_average_insight(df, locale=locale)
+    recent_insight = _recent_average_insight(df, i18n)
     if recent_insight:
         insights.append(recent_insight)
 

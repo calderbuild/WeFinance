@@ -295,6 +295,64 @@
     "anomaly_none": "未检测到异常交易。",
     "footer_note": "本视图基于你已上传的账单数据重新聚合展示，不新增数据来源，不构成经营决策依据。"
   },
+  "insights": {
+    "change": {
+      "title": "分类支出变化",
+      "detail": "您本月在「{display_category}」上的支出比上月增加了 {delta_pct:.1f}%（多花{currency_symbol}{delta_amount:.0f}）",
+      "dining": {
+        "action": "每周自备午餐2-3次，月省约¥{monthly_save:.0f}",
+        "follow_up": "减少外卖订单，使用堂食优惠，月省约¥{delivery_save:.0f}"
+      },
+      "transit": {
+        "action": "办理月卡或交通套餐，月省约¥{monthly_save:.0f}",
+        "follow_up": "优化出行路线，合并近距离行程"
+      },
+      "shopping": {
+        "action": "设置购物清单，减少冲动消费，月省约¥{monthly_save:.0f}",
+        "follow_up": "等待促销活动，避免高峰期购买"
+      },
+      "entertainment": {
+        "action": "使用年度会员或套餐优惠，月省约¥{monthly_save:.0f}",
+        "follow_up": "选择性价比更高的娱乐活动"
+      },
+      "general": {
+        "action": "分析具体支出明细，识别可优化项目",
+        "follow_up": "设置该类别月度预算，控制增长趋势"
+      }
+    },
+    "recent": {
+      "title": "近期开销趋势",
+      "detail": "最近 {days} 天的平均日消费约为 ¥{avg:.2f}（按此速度月消费约¥{monthly_projected:.0f}）",
+      "high": {
+        "action": "设置每日消费目标¥{daily_target:.0f}，月省¥{potential_save:.0f}",
+        "follow_up": "使用消费记录App，实时追踪每日支出"
+      },
+      "moderate": {
+        "action": "继续保持当前消费水平，关注异常大额支出",
+        "follow_up": "设置每周预算提醒，避免后期超支"
+      },
+      "low": {
+        "action": "消费控制良好，可考虑将结余用于投资理财",
+        "follow_up": "建立应急基金，提升财务安全性"
+      }
+    },
+    "concentration": {
+      "title": "消费集中度提示",
+      "detail": "目前「{display_category}」类别的支出最高，约为 ¥{top_amount:.2f}（占总支出{concentration_pct:.0f}%）",
+      "high": {
+        "action": "该类别占比{concentration_pct:.0f}%，考虑优化可月省¥{potential_save:.0f}",
+        "follow_up": "制定该类别专项预算，分散消费风险"
+      },
+      "moderate": {
+        "action": "该类别占比{concentration_pct:.0f}%，属于合理范围",
+        "follow_up": "可关注其他类别支出，保持平衡"
+      },
+      "low": {
+        "action": "消费分布均衡，财务结构健康",
+        "follow_up": "继续保持多元化消费，避免单一类别过度集中"
+      }
+    }
+  },
   "health_card": {
     "title": "财务健康",
     "budget": "月度预算",

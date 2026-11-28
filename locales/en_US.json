@@ -295,6 +295,64 @@
     "anomaly_none": "No anomalies detected.",
     "footer_note": "This view re-aggregates your uploaded bill data from a different angle. It adds no new data source and is not a business decision on its own."
   },
+  "insights": {
+    "change": {
+      "title": "Category Spending Change",
+      "detail": "Your \"{display_category}\" spending rose {delta_pct:.1f}% vs last month (+{currency_symbol}{delta_amount:.0f})",
+      "dining": {
+        "action": "Prep lunch 2-3x/week, save ~${monthly_save:.0f}/month",
+        "follow_up": "Cut delivery orders, use dine-in deals, save ~${delivery_save:.0f}/month"
+      },
+      "transit": {
+        "action": "Get a monthly transit pass, save ~${monthly_save:.0f}/month",
+        "follow_up": "Optimize routes and combine nearby trips"
+      },
+      "shopping": {
+        "action": "Use a shopping list to cut impulse buys, save ~${monthly_save:.0f}/month",
+        "follow_up": "Wait for sales and avoid peak-price windows"
+      },
+      "entertainment": {
+        "action": "Switch to annual memberships or bundles, save ~${monthly_save:.0f}/month",
+        "follow_up": "Pick better value-for-money entertainment options"
+      },
+      "general": {
+        "action": "Review the detailed breakdown to spot savings opportunities",
+        "follow_up": "Set a monthly budget for this category to control growth"
+      }
+    },
+    "recent": {
+      "title": "Recent Spending Trend",
+      "detail": "Average daily spending over the last {days} days is about {currency_symbol}{avg:.2f} (projects to ~{currency_symbol}{monthly_projected:.0f}/month)",
+      "high": {
+        "action": "Set a daily spending target of ${daily_target:.0f}, save ${potential_save:.0f}/month",
+        "follow_up": "Use a spend-tracking app to monitor daily spending in real time"
+      },
+      "moderate": {
+        "action": "Keep up the current spending level, watch for unusual large charges",
+        "follow_up": "Set a weekly budget reminder to avoid overspending later"
+      },
+      "low": {
+        "action": "Spending is well controlled, consider investing the surplus",
+        "follow_up": "Build an emergency fund to improve financial resilience"
+      }
+    },
+    "concentration": {
+      "title": "Spending Concentration",
+      "detail": "\"{display_category}\" is your top spending category at about {currency_symbol}{top_amount:.2f} ({concentration_pct:.0f}% of total spending)",
+      "high": {
+        "action": "This category is {concentration_pct:.0f}% of spending; optimizing could save ${potential_save:.0f}/month",
+        "follow_up": "Set a dedicated budget for this category to spread out risk"
+      },
+      "moderate": {
+        "action": "This category is {concentration_pct:.0f}% of spending, within a reasonable range",
+        "follow_up": "Keep an eye on other categories to stay balanced"
+      },
+      "low": {
+        "action": "Spending is well distributed and financially healthy",
+        "follow_up": "Keep diversifying spending to avoid over-concentration"
+      }
+    }
+  },
   "health_card": {
     "title": "Financial Health",
     "budget": "Budget",

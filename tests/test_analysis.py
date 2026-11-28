@@ -185,3 +185,15 @@ def test_monthly_category_change_compares_distinct_months(monkeypatch):
         change = next(i for i in generate_insights(transactions, "en_US") if i.delta is not None)
     assert actions.call_args.kwargs["context"] == {"monthly_total": 40, "category_ratio": 75}
     assert change.delta == pytest.approx(50)
+
+
+@pytest.mark.parametrize("locale,saving", [("en_US", "$12/month"), ("zh_CN", "¥12")])
+def test_same_dining_savings_rule_in_both_languages(monkeypatch, locale, saving):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    txns = [
+        _txn(str(month), 0, "Shop", "餐饮", amount, base=date(2025, month, 1))
+        for month, amount in [(1, 100), (2, 120)]
+    ]
+    change = next(i for i in generate_insights(txns, locale) if i.delta is not None)
+    assert saving in change.actions[0]
+    assert change.delta == 20
