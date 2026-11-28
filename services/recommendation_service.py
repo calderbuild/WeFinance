@@ -14,6 +14,7 @@ from dotenv import load_dotenv
 from openai import OpenAI
 
 from models.entities import Recommendation, Transaction
+from modules.ledger import transaction_frame
 from utils.error_handling import safe_call
 from utils.i18n import I18n
 
@@ -331,46 +332,6 @@ Requirements:
             "max_drawdown": self.MAX_DRAWDOWN[risk_profile],
         }
 
-    def _transactions_dataframe(
-        self, transactions: Iterable[Transaction]
-    ) -> pd.DataFrame:
-        rows = [
-            {
-                "date": pd.to_datetime(txn.date),
-                "amount": float(txn.amount),
-                "category": txn.category or "其他",
-            }
-            for txn in transactions
-        ]
-        if not rows:
-            return pd.DataFrame(columns=["date", "amount", "category"])
-        df = pd.DataFrame(rows)
-        df.sort_values("date", inplace=True)
-        return df
-
-    @staticmethod
-    def _monthly_average(df: pd.DataFrame) -> float:
-        if df.empty:
-            return 0.0
-        monthly = df.copy()
-        monthly["year_month"] = monthly["date"].dt.to_period("M")
-        grouped = monthly.groupby("year_month")["amount"].sum()
-        return float(grouped.mean()) if not grouped.empty else 0.0
-
-    @staticmethod
-    def _spending_volatility(df: pd.DataFrame) -> float:
-        if df.empty:
-            return 0.0
-        monthly = df.copy()
-        monthly["year_month"] = monthly["date"].dt.to_period("M")
-        grouped = monthly.groupby("year_month")["amount"].sum()
-        if len(grouped) < 2:
-            return 0.0
-        mean = grouped.mean()
-        if mean == 0:
-            return 0.0
-        return float(grouped.std(ddof=0) / mean)
-
     @staticmethod
     def _category_breakdown(df: pd.DataFrame) -> Dict[str, float]:
         if df.empty:
@@ -414,9 +375,14 @@ Requirements:
     def analyze_transactions(
         self, transactions: Iterable[Transaction]
     ) -> Dict[str, float | Dict[str, float]]:
-        df = self._transactions_dataframe(transactions)
-        monthly_avg = self._monthly_average(df)
-        volatility = self._spending_volatility(df)
+        df = transaction_frame(transactions)
+        monthly_avg = volatility = 0.0
+        if not df.empty:
+            monthly = df.groupby(df["date"].dt.to_period("M"))["amount"].sum()
+            monthly_avg = float(monthly.mean())
+            if len(monthly) >= 2 and monthly_avg:
+                volatility = float(monthly.std(ddof=0) / monthly_avg)
+        df["category"] = df["category"].replace("", "其他")
         breakdown = self._category_breakdown(df)
         investable = self._estimate_investable(monthly_avg)
         return {

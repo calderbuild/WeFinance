@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections import defaultdict
 from typing import Dict, Iterable, List, Sequence, Set
 
 import numpy as np
@@ -13,6 +12,15 @@ import pandas as pd
 from openai import OpenAI
 
 from models.entities import SpendingInsight, Transaction
+from modules.ledger import (
+    calculate_category_totals as calculate_category_totals,
+)
+from modules.ledger import (
+    calculate_merchant_totals as calculate_merchant_totals,
+)
+from modules.ledger import (
+    transaction_frame,
+)
 from utils.error_handling import safe_call
 from utils.i18n import I18n
 
@@ -158,42 +166,6 @@ Requirements:
         return None
 
 
-def _to_dataframe(transactions: Sequence[Transaction]) -> pd.DataFrame:
-    """Convert transactions into a pandas DataFrame for numerical work."""
-    if not transactions:
-        return pd.DataFrame(columns=["date", "category", "amount"])
-
-    data = [
-        {
-            "date": pd.to_datetime(txn.date),
-            "category": txn.category,
-            "amount": float(txn.amount),
-            "merchant": txn.merchant,
-            "id": txn.id,
-        }
-        for txn in transactions
-    ]
-    df = pd.DataFrame(data)
-    df.sort_values("date", inplace=True)
-    return df
-
-
-def calculate_category_totals(transactions: Iterable[Transaction]) -> Dict[str, float]:
-    """Aggregate spending totals per category."""
-    totals: Dict[str, float] = defaultdict(float)
-    for txn in transactions:
-        totals[txn.category] += float(txn.amount)
-    return dict(totals)
-
-
-def calculate_merchant_totals(transactions: Iterable[Transaction]) -> Dict[str, float]:
-    """Aggregate spending totals per merchant (counterparty concentration)."""
-    totals: Dict[str, float] = defaultdict(float)
-    for txn in transactions:
-        totals[txn.merchant] += float(txn.amount)
-    return dict(totals)
-
-
 def calculate_spending_trend(
     transactions: Iterable[Transaction],
     frequency: str = "M",
@@ -204,7 +176,7 @@ def calculate_spending_trend(
     Returns a DataFrame with columns ['period', 'amount'].
     """
     transactions = list(transactions)
-    df = _to_dataframe(transactions)
+    df = transaction_frame(transactions)
     if df.empty:
         return pd.DataFrame(columns=["period", "amount"])
 
@@ -389,7 +361,7 @@ def _compute_zscore_anomalies(
     locale: str = "zh_CN",
 ) -> List[dict]:
     """Internal helper computing z-score anomalies for a given threshold."""
-    df = _to_dataframe(transactions)
+    df = transaction_frame(transactions)
     if df.empty:
         return []
 
@@ -736,7 +708,7 @@ def generate_insights(
     if not transactions:
         return []
 
-    df = _to_dataframe(transactions)
+    df = transaction_frame(transactions)
     if df.empty:
         return []
 

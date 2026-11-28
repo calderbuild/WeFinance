@@ -146,3 +146,9 @@ def test_generate_response_passes_explicit_timeout_to_openai_call(chat_manager):
                 )
             )
         assert mock_create.called
+
+
+def test_clear_transaction_context_accepts_none(sample_transactions):
+    manager = ChatManager(transactions=sample_transactions)
+    manager.update_transactions(None)
+    assert manager.transactions == []

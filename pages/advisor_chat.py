@@ -7,6 +7,7 @@ from typing import List
 import streamlit as st
 
 from modules.chat_manager import ChatManager
+from modules.ledger import calculate_category_totals
 from utils.session import (
     build_chat_cache_key,
     get_chat_history,
@@ -43,21 +44,12 @@ def render() -> None:
     # 智能示例问题（根据数据动态生成，可点击）
     if transactions_list:
         # 分析消费数据生成个性化示例问题
-        categories = {}
-        for txn in transactions_list:
-            cat = txn.category if hasattr(txn, "category") else "其他"
-            amount = txn.amount if hasattr(txn, "amount") else 0
-            categories[cat] = categories.get(cat, 0) + amount
-
-        top_category_raw = (
-            max(categories.items(), key=lambda x: x[1])[0] if categories else "餐饮"
-        )
+        categories = calculate_category_totals(transactions_list)
+        top_category_raw = max(categories, key=categories.get)
         # OCR always extracts categories in Chinese; translate for display only
         # so English-locale questions don't have a raw Chinese word embedded.
         top_category = i18n.translate_category(top_category_raw)
-        total_spent = sum(
-            txn.amount if hasattr(txn, "amount") else 0 for txn in transactions_list
-        )
+        total_spent = sum(txn.amount for txn in transactions_list)
         remaining = current_budget - total_spent
 
         # 根据实际数据生成4个示例问题
@@ -101,11 +93,10 @@ def render() -> None:
     locale = st.session_state.get("locale", "en_US")
     chat_manager = ChatManager(
         history=history,
-        transactions=transactions,
+        transactions=transactions_list,
         monthly_budget=current_budget,
         locale=locale,
     )
-    chat_manager.update_transactions(transactions)
     chat_manager.set_monthly_budget(current_budget)
 
     if history:

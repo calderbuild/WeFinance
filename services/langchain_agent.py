@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import os
-from typing import Iterable, List
+from typing import Iterable
 
-import pandas as pd
 from dotenv import load_dotenv
 from langchain.agents import AgentExecutor, AgentType, Tool, initialize_agent
 from langchain.memory import ConversationBufferMemory
 from langchain_openai import ChatOpenAI
 
 from models.entities import Transaction
-from modules.analysis import calculate_category_totals
+from modules.ledger import (
+    calculate_category_totals,
+    current_month_spent,
+    normalize_transactions,
+)
+from utils.i18n import I18n
 
 load_dotenv()
 
@@ -30,12 +34,12 @@ class LangChainFinanceAgent:
         base_url: str | None = None,
         locale: str = "en_US",
     ) -> None:
-        self.transactions = self._normalize_transactions(transactions)
+        self.transactions = normalize_transactions(transactions)
         self.monthly_budget = monthly_budget
         self.model = model
         self.api_key = api_key or os.getenv("OPENAI_API_KEY")
         self.base_url = base_url or os.getenv("OPENAI_BASE_URL")
-        self.currency_symbol = "¥" if locale == "zh_CN" else "$"
+        self.currency_symbol = I18n(locale).currency_symbol
 
         if not self.api_key:
             raise RuntimeError(
@@ -44,42 +48,8 @@ class LangChainFinanceAgent:
 
         self._setup_agent()
 
-    @staticmethod
-    def _normalize_transactions(
-        transactions: Iterable[Transaction | dict],
-    ) -> List[Transaction]:
-        normalized: List[Transaction] = []
-        for txn in transactions:
-            if isinstance(txn, Transaction):
-                normalized.append(txn)
-            elif isinstance(txn, dict):
-                normalized.append(Transaction(**txn))
-        return normalized
-
-    def _transactions_dataframe(self) -> pd.DataFrame:
-        if not self.transactions:
-            return pd.DataFrame(columns=["date", "category", "amount"])
-        data = [
-            {
-                "date": pd.to_datetime(txn.date),
-                "category": txn.category,
-                "amount": float(txn.amount),
-            }
-            for txn in self.transactions
-        ]
-        df = pd.DataFrame(data)
-        df.sort_values("date", inplace=True)
-        return df
-
     def _tool_query_budget(self, _: str) -> str:
-        df = self._transactions_dataframe()
-        spent = 0.0
-        if not df.empty:
-            today = pd.Timestamp.today()
-            mask = (df["date"].dt.month == today.month) & (
-                df["date"].dt.year == today.year
-            )
-            spent = float(df.loc[mask, "amount"].sum())
+        spent = current_month_spent(self.transactions)
         if self.monthly_budget <= 0:
             return "You haven't set a monthly budget yet. Please set one first."
         remaining = max(0.0, self.monthly_budget - spent)

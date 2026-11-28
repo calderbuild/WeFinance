@@ -4,6 +4,7 @@ directly (no LLM call needed) and the Phase-3 locale-aware currency symbol."""
 from __future__ import annotations
 
 from datetime import date, timedelta
+from unittest.mock import patch
 
 import pytest
 
@@ -31,17 +32,13 @@ def _txn(id_, days_ago, category, amount):
 
 @pytest.fixture
 def agent_factory():
-    """Build a LangChainFinanceAgent without hitting the real LangChain
-    agent-initialization machinery -- only the plain tool methods are
-    under test here, not the ChatOpenAI-backed executor."""
+    """构造真实工具实例，隔离外部执行器。"""
 
     def _build(locale="en_US", monthly_budget=1000.0, transactions=None):
-        agent = LangChainFinanceAgent.__new__(LangChainFinanceAgent)
-        agent.transactions = LangChainFinanceAgent._normalize_transactions(
-            transactions or []
-        )
-        agent.monthly_budget = monthly_budget
-        agent.currency_symbol = "¥" if locale == "zh_CN" else "$"
+        with patch.object(LangChainFinanceAgent, "_setup_agent"):
+            agent = LangChainFinanceAgent(
+                transactions or [], monthly_budget=monthly_budget, locale=locale, api_key="test"
+            )
         return agent
 
     return _build
@@ -110,7 +107,7 @@ def test_tool_query_category_found_uses_currency_symbol(agent_factory):
     assert "$100.00" in result
 
 
-def test_normalize_transactions_accepts_mixed_dict_and_model_input():
+def test_normalize_transactions_accepts_mixed_dict_and_model_input(agent_factory):
     txn_model = _txn("t1", 0, "餐饮", 100.0)
     txn_dict = {
         "id": "t2",
@@ -119,7 +116,7 @@ def test_normalize_transactions_accepts_mixed_dict_and_model_input():
         "category": "交通",
         "amount": 50.0,
     }
-    normalized = LangChainFinanceAgent._normalize_transactions([txn_model, txn_dict])
+    normalized = agent_factory(transactions=[txn_model, txn_dict]).transactions
     assert len(normalized) == 2
     assert all(isinstance(t, Transaction) for t in normalized)
 
