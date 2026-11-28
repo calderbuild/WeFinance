@@ -37,8 +37,11 @@ jobs:
             exit 1
           fi
 
-      - name: Run tests
-        run: python -m pytest tests/ -q
+      - name: Verify required PDF and agent adapters load
+        run: python -c "import pypdfium2; from services.langchain_agent import LangChainFinanceAgent"
+
+      - name: Run tests and check core coverage
+        run: python -m pytest tests/ -q --cov=modules --cov=services --cov-fail-under=80
 
       - name: Lint
         run: ruff check .

@@ -2,22 +2,85 @@
 
 ## 运行边界
 
-2026-11-28 从 c4430a6 核对。自托管 Web 把收据、结构化文件和手工输入转为交易，复用这批交易做洞察、异常反馈、经营分析、问答和投资建议。Anna 商店版由静态页面、宿主存储和三个分别打包的工具组成。两端独立安装。
+2026-11-28 以 c4430a6 为治理基线。自托管 Web 把收据、结构化文件和手工输入转为交易，复用这批交易做洞察、异常反馈、经营分析、问答和投资建议。Anna 商店版由静态页面、宿主存储和三个分别打包的工具组成。两端独立安装。
 
 | 调用端 | 直接依赖与所有权 |
 | --- | --- |
-| app.py | 注册五个页面，管理导航、语言选择、预算输入、导出与清空确认。原入口还负责恢复数据和刷新异常标记。 |
+| app.py | 注册五个业务页面及旧首页，管理导航、语言、预算输入、导出与清空确认。会话恢复与异常刷新委托给 utils/session。 |
 | pages/bill_upload | 文件分流、导入结果和手工输入。图片和 PDF 交给 OCRService，结构化输入产出同一 Transaction。 |
 | pages/spending_insights、business_profile | analysis 提供分类、商户、时间序列和异常报告。洞察页面按交易、白名单、阈值和语言缓存数据。 |
 | pages/advisor_chat | session 提供账本、历史、预算及缓存键。ChatManager 顺序尝试本地查询、LangChain 工具和模型响应。 |
-| pages/investment_recs | 界面保存问卷，RecommendationService 负责风险、配置比例、财务画像和建议。引导文案原先在页面直接调用模型。 |
-| modules/analysis | pandas 和 NumPy 做数值分析；可选模型提供叙述。依赖实体、翻译和错误处理。 |
+| pages/investment_recs | 界面保存问卷，RecommendationService 负责风险、配置比例、财务画像和建议。模型引导归服务，作答中的问卷快照归当前会话。 |
+| modules/analysis | pandas 和 NumPy 做数值分析；可选叙述由 services/insight_narratives 调用模型，数值仍由分析模块计算。 |
 | services/ocr_service、vision_ocr_service | 前者负责文件上限、PDF 分页、按文件聚合与兼容入口；后者负责模型调用、纠错、校验和交易 ID。 |
 | models/entities、utils/transactions | Pydantic 定义交易、明细、洞察、建议和 OCR 结果；交易 ID 纳入来源及行号，允许保留相同金额的多行。 |
 | utils/design_system、ui_components、i18n | 设计令牌和布局、业务卡片、双语字典有独立职责。展示用分类翻译保留原始入账分类。 |
-| Anna bundle | app.js 处理宿主调用、扫描、概览、问答、推荐和渲染。按最近账月的主币种展示预算。 |
+| Anna bundle | app.js 管理宿主调用、表单和渲染；budget.mjs 计算按最近账月主币种展示的概览。 |
 | Anna executas | OCR 使用宿主会话处理图像，问答走采样，推荐使用结构化采样和收入信息。各二进制通过标准输入输出交换消息，归独立审核流程。 |
-| 开发与交付 | requirements.txt 定义 Web 运行依赖，environment.yml 引用它并提供 Python 和测试工具。tests.yml 运行 pytest、Ruff 和预算检查。build-executa-binaries.yml 构建独立工具。scripts 提供 OCR 与二进制验收；tools、assets、hackathon、说明文档服务演示和交付。 |
+| 开发与交付 | requirements.txt 定义 Web 运行依赖，environment.yml 引用它并提供 Python 和测试工具。tests.yml 安装声明依赖、检查适配器、运行 pytest、核心覆盖率、Ruff、预算和工具协议检查。build-executa-binaries.yml 构建独立工具。scripts 提供 OCR 与二进制验收；tools、assets、hackathon、说明文档服务演示和交付。 |
+
+### 运行依赖图
+
+箭头从调用方指向被调用方。Web 使用进程环境配置和单个 JSON 账本，Anna 使用宿主提供的存储、权限和工具。
+
+```mermaid
+flowchart LR
+    Web["Streamlit 入口与五个页面"] --> Session["会话与异常反馈"]
+    Web --> Import["结构化导入 / OCR"]
+    Web --> Chat["顾问问答"]
+    Web --> Insights["洞察与经营分析"]
+    Web --> Rec["投资评估与推荐"]
+    Chat --> Ledger["交易模型与账本查询"]
+    Insights --> Ledger
+    Rec --> Ledger
+    Session --> Insights
+    Session --> File["JSON 文件存储"]
+    Import --> Vision["Vision 模型"]
+    Insights --> Narr["分析叙述适配器"]
+    Chat --> Agent["LangChain 工具及文本模型"]
+    Anna["Anna 页面"] --> Budget["分币种预算与概览"]
+    Anna --> Host["宿主 SDK 与存储"]
+    Host --> Tools["OCR、问答、推荐三个独立 Executa"]
+```
+
+<details>
+<summary>自托管入口的直接本地导入明细</summary>
+
+| Python 调用方 | 直接本地依赖 |
+| --- | --- |
+| `app` | `pages.advisor_chat`、`pages.bill_upload`、`pages.business_profile`、`pages.investment_recs`、`pages.spending_insights`、`utils.design_system`、`utils.i18n`、`utils.session`、`utils.storage`、`utils.ui_components` |
+| `modules.analysis` | `models.entities`、`modules.ledger`、`services.insight_narratives`、`utils.i18n` |
+| `modules.bill_import` | `models.entities`、`utils.i18n`、`utils.transactions` |
+| `modules.chat_manager` | `models.entities`、`modules.ledger`、`services.langchain_agent`、`utils.i18n`、`utils.model_config` |
+| `modules.ledger` | `models.entities` |
+| `pages.advisor_chat` | `modules.chat_manager`、`modules.ledger`、`utils.session`、`utils.ui_components` |
+| `pages.bill_upload` | `models.entities`、`modules.analysis`、`modules.bill_import`、`services.ocr_service`、`utils.error_handling`、`utils.session`、`utils.transactions`、`utils.ui_components` |
+| `pages.business_profile` | `modules.analysis`、`utils.session`、`utils.ui_components` |
+| `pages.investment_recs` | `models.entities`、`services.recommendation_service`、`utils.session`、`utils.ui_components` |
+| `pages.spending_insights` | `models.entities`、`modules.analysis`、`utils.session`、`utils.ui_components` |
+| `services.insight_narratives` | `utils.error_handling`、`utils.model_config` |
+| `services.langchain_agent` | `models.entities`、`modules.ledger`、`utils.i18n`、`utils.model_config` |
+| `services.ocr_service` | `models.entities`、`services.vision_ocr_service`、`utils.error_handling`、`utils.session` |
+| `services.recommendation_service` | `models.entities`、`modules.ledger`、`utils.error_handling`、`utils.i18n`、`utils.model_config` |
+| `services.vision_ocr_service` | `models.entities`、`utils.error_handling`、`utils.model_config`、`utils.session`、`utils.transactions` |
+| `utils.session` | `models.entities`、`modules.analysis`、`utils.i18n`、`utils.storage` |
+| `utils.ui_components` | `models.entities`、`utils.design_system`、`utils.session` |
+| `models.entities`、`utils.design_system`、`utils.error_handling`、`utils.i18n`、`utils.model_config`、`utils.storage`、`utils.transactions` | 无本地导入 |
+
+仅有外部依赖或无依赖的叶模块列在最后。各包的空入口略去。部署脚本和运行时动态加载不计入此静态图。
+
+</details>
+
+### 按需求定位改动
+
+| 需求 | 实现入口 | 契约与回归位置 |
+| --- | --- | --- |
+| 增加账单列别名、文件格式 | modules/bill_import 的 `parse_structured_file`、`parse_manual_input` | tests/test_bill_upload_parsing.py 固定旧文件和交易 ID，test_dashboard_flow.py 验证入账。 |
+| 更改分类汇总、月份查询或异常检测 | modules/ledger 的 `calculate_category_totals`、`current_month_spent`；modules/analysis 的 `compute_anomaly_report` | test_analysis.py 校验数值和双语结果，test_session_state.py 校验反馈与缓存。 |
+| 接入另一种顾问回答或模型响应 | `ChatManager.generate_response` 协调本地查询、代理与文本响应；分析叙述分别进入 `generate_saving_actions` 与 `explain_forecast` | test_chat_manager.py 和 test_langchain_agent.py 固定重试、历史和流式语义。 |
+| 更改资产配置、问卷或报告 | `RecommendationService.build_plan` 返回完整评估；`generate_personalized_questions` 和 `generate_detailed_report` 负责模型协议 | test_recommendation_service.py 固定风险键、语言和旧接口形状。 |
+| 增加一个应持久保存的 Web 字段 | utils/session 的 `PERSISTED_DEFAULTS` 注册字段，按需补其读写接口；utils/storage 执行文件读写 | test_session_state.py 和 test_storage.py 校验恢复、导出、错误及并发。 |
+| 更改 Anna 概览、旧预算迁移或工具契约 | bundle/budget.mjs 的 `spendingOverview`、`migrateBudgets`；各工具以自己的 executa.json 和标准输入输出为界 | check_budget.mjs、工具目录中的 test_local.py 及 test_architecture.py 分别检查预算、运行协议和打包元数据。 |
 
 ## 状态所有权与兼容契约
 
@@ -25,19 +88,19 @@
 | --- | --- |
 | transactions、monthly_budget、chat_history、analysis_summary、product_recommendations | Web 的 session 保存活动副本，utils/storage 使用 wefinance_ 前缀写 JSON。刷新恢复，导出读取已保存的值。交易日期按 ISO 文本往返。 |
 | anomaly_flags、anomaly_history、trusted_merchants、anomaly_message | Web 会话内由 session 维护。页面反馈按 transaction_id 关联。阈值、白名单和当前语言影响呈现。 |
-| locale、i18n、selected_page、表单和上传临时值 | 会话生命周期；页面拥有控件状态，i18n 管理词典，语言切换触发重绘。 |
+| locale、i18n、selected_page、表单和上传临时值 | 页面拥有控件，i18n 管理词典。上传控件的 file_id 对应当前选择的解析结果和已入账标记；投资问卷在同一输入下保留题目和选项。 |
 | chat_cache、版本号；仪表板和推荐结果缓存 | 账本或预算写入使聊天缓存失效；页面缓存属于 Streamlit。修改缓存键需要对照其每个业务输入。 |
 | Anna transactions、budgets、旧 budget | 宿主存储；Overview、Ask、Recommend 读取页面活动副本。旧单值预算归首次打开概览的币种，已有分币种预算优先。 |
 | 模型、身份与权限 | 自托管服务从进程环境读取 API 配置，Vision 和文本有不同缺省模型。Anna 通过 manifest 声明宿主工具和存储权限，各工具在宿主授权下执行。 |
 
-## 历史决策与治理任务池
+## 基线重复实现与方案取舍
 
 | 项目 | 方案取舍、兼容要求或验收 |
 | --- | --- |
 | 账单导入 | 将格式探测、列映射、ID、错误翻译收进独立模块，页面保留控件。以伪装成 CSV 的工作簿、缺列、空行、旧 ID 和双语错误验收。 |
 | 账本分析 | 抽取顾问共用的交易归一和月度支出；推荐的空分类有单独含义。保留公开分析入口。 |
 | Anna 预算 | 直接导入与浏览器共用的预算规则，删除测试中剥离 SDK 和复制源码的逻辑。 |
-| 会话恢复与导出 | 入口和 session 重复声明持久字段及默认值。保留五个键、旧交易、导出形状及恢复时机。 |
+| 会话恢复与导出 | 基线入口和 session 重复声明持久字段及默认值。保留五个键、旧交易、导出形状及恢复时机。 |
 | 模型配置与页面边界 | 收拢环境变量与模型缺省值。保留显式覆盖、延迟构造以及无凭据时各功能的既有行为。 |
 | 循环与架构检查 | 模块级静态依赖包含函数内导入；建立 CI 可执行的无环和纯业务边界约束。 |
 | 错误、重试与日志 | safe_call 负责超时及降级；聊天的流式重试和部分输出有独立语义；Anna 错误还受宿主协议制约。分别验证。 |
@@ -87,3 +150,19 @@
 **第十九批，模型传输超时。** Streamlit 工作线程不能用 SIGALRM 中断阻塞请求。自托管的直接模型请求及 LangChain 现在均传入 SDK 支持的超时参数，快速交互 15 秒、常规请求 30 秒，详细报告沿用 90 秒。该值约束单次传输，SDK 重试和多步工具调用仍可延长总耗时。架构测试递归检查模块及子包；复审用四个正反例和真实客户端构造验证。
 
 **第二十批，PDF 资源生命周期。** 空文档和中途渲染出错都关闭已打开的文档。导出图片和缓冲区在每页处理后释放；缺少渲染器时错误文案显示所选文件名。两个原先失败的用例和独立复审覆盖这两条退出路径。
+
+
+## 当前任务池与决策边界
+
+| 领域 | 现行权威来源和处置 | 继续前所需证据或决定 |
+| --- | --- | --- |
+| UI 与设计 | utils/design_system 管理 Web 设计变量，utils/ui_components 管理可复用卡片，各页管理表单。Anna 静态包的 CSS 独立随包分发。 | 首页仍登记于 PAGES，侧栏只显示五个业务页面，早期需求仍描述首页。恢复或删除该入口需产品决定。 |
+| 领域模型与对外协议 | models/entities 定义 Web 数据，modules/ledger 提供聚合。旧交易可缺少新增字段；推荐 generate 保留四字段，create_plan 保留三元组。OCR 的旧文本接口和 Anna 的标准输入输出协议有独立调用约定。 | Web 累计金额、自然月和 Anna 最近账月的统计周期各异。跨币种汇总、汇率来源，以及“日均”是否按自然日计算，需先统一产品定义。 |
+| 状态、缓存与存储 | 五类持久字段以 utils/session 为准；utils/storage 管理同一进程的文件访问。页面拥有问卷快照和当次上传选择。 | Web 当前按文件共享数据。多用户身份、跨进程并发写、断电恢复需确定部署模型和文件所有权。同一字段的并发会话快照仍可能覆盖，文件写入仍可能因进程异常而中断。 |
+| 外部服务与异常 | utils/model_config 负责环境配置；模型传输有显式时限。utils/error_handling 处理可展示错误，OCR 文件及 Vision 的错误翻译可懒读当前会话；这是现有无参数构造器的兼容依赖。 | safe_call 的进程信号仅在支持的平台和线程生效。工具级重试策略受宿主协议约束；改统一总时限需先确定各请求的服务目标。 |
+| 工具与权限 | Anna 的 app.json 把商店别名映射到工具目录，manifest 使用 bundled 别名，静态页面调用各 executa.json 中的 Hub ID。打包检查按 OCR、问答和推荐逐项核对别名、真实 ID 与页面调用的方法名。Python 标准 logging 按模块记录服务错误。 | 三个工具独立构建和审核。合并协议读写代码或变更宿主权限，需先验证各二进制单独安装与运行；本轮未改受限目录。 |
+| 构建与验证 | 项目声明的 Python 依赖在 requirements.txt；environment.yml 引用同一文件。CI 对 modules 与 services 合计设 80% 行覆盖率门槛，先导入两个必需适配器，避免安装问题只表现为跳过。 | 本机 wefinance 的 LangChain、langchain-openai、NumPy 低于声明下限，缺 pypdfium2。锁定新环境、真实模型、Anna 宿主及远端 CI 的验证需可用依赖和运行权限。 |
+
+**验证记录。** 使用隔离的合成账本和禁止外联的 Python 测试，192 项通过，1 项因缺少原生 PDF 包跳过。modules、services、utils 合计行覆盖率为 85%，modules 与 services 合计为 86%，其中每个有代码的模块至少为 82%。两个警告来自本机旧版 LangChain 的弃用提示。Ruff、Node 预算检查及三个 Anna 工具的本地主机协议检查均通过。
+
+Streamlit AppTest 从真实入口走过上传、重绘、洞察、问答和问卷；原生 Chrome 以本地宿主替身载入 Anna 页面，验证 CNY 预算 100、支出 45、余额 55，排除了 USD 交易。真实模型推理、远端 CI、商店安装和线上部署不在这组读数中。

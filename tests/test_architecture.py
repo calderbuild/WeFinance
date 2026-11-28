@@ -1,6 +1,8 @@
 """自托管 Python 入口的静态导入边界，包含函数内和可选导入。"""
 
 import ast
+import json
+import re
 from graphlib import TopologicalSorter
 from importlib.util import resolve_name
 from pathlib import Path
@@ -68,3 +70,30 @@ def test_model_requests_set_a_transport_timeout():
                     for arg in call.keywords
                 )
                 assert bounded, f"{path.name}:{call.lineno} 缺少请求超时"
+
+
+def test_anna_packaged_tools_match_required_host_ids():
+    app_dir = ROOT / "anna_app"
+    store = json.loads((app_dir / "app.json").read_text())
+    manifest = json.loads((app_dir / "manifest.json").read_text())
+    role_contracts = {
+        "ocr": ("bill-scanner", "extract_transactions"),
+        "chat": ("advisor-chat", "ask_advisor"),
+        "recommend": ("investment-recommendations", "generate_recommendations"),
+    }
+    required = [tool["tool_id"] for tool in manifest["required_executas"]]
+    aliases = store["bundled_executas"]
+    assert sorted(required) == sorted("bundled:" + alias for alias in aliases)
+    expected_ids = {}
+    for role, (alias, _) in role_contracts.items():
+        definition = json.loads((app_dir / aliases[alias]["path"] / "executa.json").read_text())
+        expected_ids[role] = definition["tool_id"]
+    assert len(set(expected_ids.values())) == len(expected_ids)
+
+    script = (app_dir / "bundle" / "app.js").read_text()
+    definitions = re.search(r"const\s+TOOL_IDS\s*=\s*\{([^}]+)\}", script)
+    assert definitions is not None
+    ids = re.findall(r"""(\w+)\s*:\s*["']([^"']+)["']""", definitions[1])
+    assert sorted(ids) == sorted(expected_ids.items())
+    calls = re.findall(r"""callTool\(\s*TOOL_IDS\.(\w+)\s*,\s*["']([^"']+)["']""", script)
+    assert set(calls) == {(role, method) for role, (_, method) in role_contracts.items()}

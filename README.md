@@ -309,6 +309,7 @@ python scripts/test_vision_ocr.py --show-details --dump-json
 
 ### Technical Guides
 
+- [Current module ownership, dependencies and architectural decisions](./docs/architecture/README.md)
 - **[Product Requirements (PRD v2.0)](./.claude/specs/wefinance-copilot/01-product-requirements.md)** - Feature specifications
 - **[System Architecture](./.claude/specs/wefinance-copilot/02-system-architecture.md)** - Detailed architecture
 - **[Sprint Planning](./.claude/specs/wefinance-copilot/03-sprint-plan.md)** - Development roadmap

@@ -1,8 +1,8 @@
 import { AnnaAppRuntime } from "/static/anna-apps/_sdk/latest/index.js";
 import { currencyOf, DEFAULT_BUDGET, migrateBudgets, overviewCurrencyOf, spendingOverview } from "./budget.mjs";
 
-// Real tool_ids minted on the Executa Hub -- must stay in sync with
-// anna_app/manifest.json's required_executas and each executa.json.
+// The SDK invokes the Hub IDs from executa.json. The host manifest uses
+// bundled aliases, resolved to those definitions through app.json.
 const TOOL_IDS = {
   ocr: "tool-calderbuild-wefinance-bill-scanner-swymwa2w",
   chat: "tool-calderbuild-wefinance-advisor-chat-zm45qs9z",
