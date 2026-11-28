@@ -18,7 +18,7 @@ from modules.ledger import (
     transaction_frame,
 )
 from utils.i18n import I18n
-from utils.model_config import ModelConfig
+from utils.model_config import QUICK_REQUEST_SECONDS, ModelConfig
 
 try:  # Optional LangChain integration
     from services.langchain_agent import LangChainFinanceAgent
@@ -253,7 +253,7 @@ class ChatManager:
                         temperature=0.2,
                         messages=messages,
                         stream=True,
-                        timeout=15,
+                        timeout=QUICK_REQUEST_SECONDS,
                     )
                     for chunk in completion_stream:
                         if chunk.choices and chunk.choices[0].delta.content:
@@ -271,7 +271,7 @@ class ChatManager:
                         model=self.model,
                         temperature=0.2,
                         messages=messages,
-                        timeout=15,
+                        timeout=QUICK_REQUEST_SECONDS,
                     )
                     content = completion.choices[0].message.content
                     if not content:

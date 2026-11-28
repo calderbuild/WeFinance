@@ -47,3 +47,24 @@ def test_runtime_import_boundaries():
 
     # CycleError 包含造成循环的实际路径。
     tuple(TopologicalSorter(graph).static_order())
+
+
+def test_model_requests_set_a_transport_timeout():
+    for package in ("modules", "services"):
+        for path in (ROOT / package).rglob("*.py"):
+            for call in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if not isinstance(call, ast.Call):
+                    continue
+                target = ast.unparse(call.func)
+                if target == "ChatOpenAI":
+                    names = {"timeout", "request_timeout"}
+                elif target.endswith(".chat.completions.create"):
+                    names = {"timeout"}
+                else:
+                    continue
+                bounded = any(
+                    arg.arg in names
+                    and not (isinstance(arg.value, ast.Constant) and not arg.value.value)
+                    for arg in call.keywords
+                )
+                assert bounded, f"{path.name}:{call.lineno} 缺少请求超时"

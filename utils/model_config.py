@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 
 TEXT_MODEL = "gpt-4o-mini"
 VISION_MODEL = "gpt-4o"
+QUICK_REQUEST_SECONDS = 15
+STANDARD_REQUEST_SECONDS = 30
 
 
 @dataclass(frozen=True)

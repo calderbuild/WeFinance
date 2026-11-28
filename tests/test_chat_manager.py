@@ -170,3 +170,22 @@ def test_stream_failure_after_first_chunk_is_not_replayed(chat_manager):
         create.assert_called_once()
         sleep.assert_not_called()
     assert chat_manager.history == []
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_provider_recovery_before_output_preserves_return_contract(chat_manager, stream):
+    with patch.object(chat_manager, "_ensure_client") as client, patch("time.sleep"):
+        create = client.return_value.chat.completions.create
+        delta = SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="answer"))])
+        response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="answer"))])
+        create.side_effect = [OpenAIError("not started"), [delta] if stream else response]
+        reply = chat_manager.generate_response("Explain my portfolio", stream=stream)
+        if stream:
+            assert list(reply) == ["answer"]
+        else:
+            with pytest.raises(StopIteration) as result:
+                next(reply)
+            assert result.value.value == "answer"
+        assert all(call.kwargs["timeout"] == 15 for call in create.call_args_list)
+        assert create.call_count == 2
+    assert chat_manager.history == [{"role": "assistant", "content": "answer"}]

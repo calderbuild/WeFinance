@@ -16,7 +16,11 @@ from models.entities import Recommendation, Transaction
 from modules.ledger import transaction_frame
 from utils.error_handling import UserFacingError, safe_call
 from utils.i18n import I18n
-from utils.model_config import ModelConfig
+from utils.model_config import (
+    QUICK_REQUEST_SECONDS,
+    STANDARD_REQUEST_SECONDS,
+    ModelConfig,
+)
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -134,7 +138,7 @@ class RecommendationService:
 
         raise last_error
 
-    @safe_call(timeout=30, fallback=None, error_message="LLM风险评估失败")
+    @safe_call(timeout=STANDARD_REQUEST_SECONDS, fallback=None, error_message="LLM风险评估失败")
     def _conduct_risk_assessment_llm(
         self,
         responses: Dict[str, int],
@@ -242,6 +246,7 @@ Requirements:
 
         try:
             response = client.chat.completions.create(
+                timeout=STANDARD_REQUEST_SECONDS,
                 model=self.model,
                 temperature=0.0,  # 风险评估需要稳定输出
                 messages=[
@@ -571,7 +576,7 @@ Requirements:
         i18n = I18n(locale)
         currency_symbol = i18n.currency_symbol
 
-        @safe_call(timeout=15, fallback=None, error_message="引导文案生成失败")
+        @safe_call(timeout=QUICK_REQUEST_SECONDS, fallback=None, error_message="引导文案生成失败")
         def _call_llm():
             client = self._ensure_client()
 
@@ -632,7 +637,7 @@ Return JSON format:
                     },
                     {"role": "user", "content": prompt},
                 ],
-                timeout=15,
+                timeout=QUICK_REQUEST_SECONDS,
             )
 
             content = response.choices[0].message.content or ""
@@ -652,7 +657,7 @@ Return JSON format:
             i18n.t("recommendation.guidance_fallback_goal"),
         )
 
-    @safe_call(timeout=30, fallback=None, error_message="个性化问题生成失败")
+    @safe_call(timeout=STANDARD_REQUEST_SECONDS, fallback=None, error_message="个性化问题生成失败")
     def generate_personalized_questions(
         self,
         transactions: Iterable[Transaction],
@@ -787,7 +792,7 @@ Requirements:
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
-                timeout=30,
+                timeout=STANDARD_REQUEST_SECONDS,
             )
 
             content = response.choices[0].message.content

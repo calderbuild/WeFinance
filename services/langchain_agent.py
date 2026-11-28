@@ -16,7 +16,7 @@ from modules.ledger import (
     normalize_transactions,
 )
 from utils.i18n import I18n
-from utils.model_config import TEXT_MODEL, ModelConfig
+from utils.model_config import STANDARD_REQUEST_SECONDS, TEXT_MODEL, ModelConfig
 
 load_dotenv()
 
@@ -85,6 +85,7 @@ class LangChainFinanceAgent:
 
     def _setup_agent(self, history: Iterable[dict]) -> None:
         llm = ChatOpenAI(
+            timeout=STANDARD_REQUEST_SECONDS,
             model=self.model,
             temperature=0.3,
             api_key=self.api_key,

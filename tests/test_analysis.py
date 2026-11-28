@@ -222,3 +222,18 @@ def test_forecast_and_actions_take_numbers_from_ledger(monkeypatch, dummy_env_ap
     result.choices[0].message.content = '```json\n[{"action": "Pack lunch", "potential_save": 5}]\n```'
     change = next(i for i in generate_insights(txns, "en_US") if i.delta is not None)
     assert change.actions == ["Pack lunch, potential save $5/month"]
+
+
+@pytest.mark.parametrize("reply", ["invalid JSON", "{}", "[]", None])
+def test_invalid_model_narrative_keeps_computed_insights(monkeypatch, dummy_env_api_key, reply):
+    from unittest.mock import MagicMock
+
+    client = MagicMock()
+    monkeypatch.setattr("services.insight_narratives.OpenAI", lambda **kwargs: client)
+    create = client.chat.completions.create
+    create.return_value.choices[0].message.content = reply
+    txns = [_txn(str(m), 0, "Shop", "餐饮", 100 * m, base=date(2025, m, 1)) for m in (1, 2)]
+    change = next(i for i in generate_insights(txns, "zh_CN") if i.delta is not None)
+    assert change.delta == 100
+    assert change.actions
+    assert create.call_args.kwargs["timeout"] == 30

@@ -9,12 +9,12 @@ from typing import Dict, List
 from openai import OpenAI
 
 from utils.error_handling import safe_call
-from utils.model_config import ModelConfig
+from utils.model_config import STANDARD_REQUEST_SECONDS, ModelConfig
 
 logger = logging.getLogger(__name__)
 
 
-@safe_call(timeout=30, fallback=None, error_message="LLM建议生成失败")
+@safe_call(timeout=STANDARD_REQUEST_SECONDS, fallback=None, error_message="LLM建议生成失败")
 def generate_saving_actions(
     category: str,
     delta_amount: float,
@@ -92,6 +92,7 @@ Requirements:
 
     try:
         response = client.chat.completions.create(
+            timeout=STANDARD_REQUEST_SECONDS,
             model=config.model,
             temperature=0.3,  # 允许一定创造性
             messages=[
@@ -153,7 +154,7 @@ Requirements:
         return None
 
 
-@safe_call(timeout=30, fallback=None, error_message="预测解释生成失败")
+@safe_call(timeout=STANDARD_REQUEST_SECONDS, fallback=None, error_message="预测解释生成失败")
 def explain_forecast(
     decision_log: Dict[str, object],
     locale: str = "zh_CN",
@@ -209,6 +210,7 @@ Write a 2-3 sentence explanation using a "Because... therefore..." causal struct
 
     try:
         response = client.chat.completions.create(
+            timeout=STANDARD_REQUEST_SECONDS,
             model=config.model,
             temperature=0.3,
             messages=[
