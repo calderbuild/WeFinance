@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from typing import Dict, Iterable, List, Sequence, Set
 
 import numpy as np
@@ -23,6 +22,7 @@ from modules.ledger import (
 )
 from utils.error_handling import safe_call
 from utils.i18n import I18n
+from utils.model_config import ModelConfig
 
 logger = logging.getLogger(__name__)
 
@@ -48,12 +48,12 @@ def _generate_personalized_actions_llm(
     Returns:
         建议列表，失败返回None（触发fallback）
     """
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
+    config = ModelConfig.from_env()
+    if not config.api_key:
         logger.warning("OPENAI_API_KEY未配置，跳过LLM建议生成")
         return None
 
-    client = OpenAI(api_key=api_key, base_url=os.getenv("OPENAI_BASE_URL"))
+    client = OpenAI(api_key=config.api_key, base_url=config.base_url)
 
     # 根据语言选择提示词
     if locale == "en_US":
@@ -105,7 +105,7 @@ Requirements:
 
     try:
         response = client.chat.completions.create(
-            model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+            model=config.model,
             temperature=0.3,  # 允许一定创造性
             messages=[
                 {
@@ -197,12 +197,12 @@ def _generate_forecast_narrative_llm(
     _generate_personalized_actions_llm above: the rule engine computes the
     numbers, the LLM only explains them (it is not allowed to invent numbers).
     """
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
+    config = ModelConfig.from_env()
+    if not config.api_key:
         logger.warning("OPENAI_API_KEY未配置，跳过预测解释生成")
         return None
 
-    client = OpenAI(api_key=api_key, base_url=os.getenv("OPENAI_BASE_URL"))
+    client = OpenAI(api_key=config.api_key, base_url=config.base_url)
 
     risk_flag = str(decision_log.get("risk_flag", "flat"))
     slope_ratio_pct = float(decision_log.get("slope_ratio", 0.0) or 0.0) * 100
@@ -242,7 +242,7 @@ Write a 2-3 sentence explanation using a "Because... therefore..." causal struct
 
     try:
         response = client.chat.completions.create(
-            model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
+            model=config.model,
             temperature=0.3,
             messages=[
                 {

@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import json
 import logging
-import os
 import re
 from typing import Any, Dict, Iterable, List, Tuple
 
@@ -15,8 +14,9 @@ from openai import OpenAI
 
 from models.entities import Recommendation, Transaction
 from modules.ledger import transaction_frame
-from utils.error_handling import safe_call
+from utils.error_handling import UserFacingError, safe_call
 from utils.i18n import I18n
+from utils.model_config import ModelConfig
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -37,9 +37,10 @@ class RecommendationService:
 
     def __init__(self):
         """Initialize with OpenAI client for LLM-powered recommendations."""
-        self.api_key = os.getenv("OPENAI_API_KEY")
-        self.base_url = os.getenv("OPENAI_BASE_URL")
-        self.model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        config = ModelConfig.from_env()
+        self.api_key = config.api_key
+        self.base_url = config.base_url
+        self.model = config.model
         # 详细报告使用GPT-4o完整模型（更强大，适合长文本生成）
         self.report_model = "gpt-4o"
         self._client: OpenAI | None = None
@@ -531,6 +532,94 @@ Requirements:
             "risk_level": risk_name,
             "locale": locale,
         }
+
+    def generate_guidance_text(
+        self, locale: str, monthly_avg: float, budget: float, investable: float
+    ) -> tuple[str, str]:
+        """生成引导文案（LLM动态生成）"""
+        i18n = I18n(locale)
+        currency_symbol = i18n.currency_symbol
+
+        @safe_call(timeout=15, fallback=None, error_message="引导文案生成失败")
+        def _call_llm():
+            client = self._ensure_client()
+
+            prompt = f"""你是一位专业的理财顾问，正在引导用户进行风险评估和投资规划。
+
+用户财务状况：
+- 月均支出：{currency_symbol}{monthly_avg:.0f}
+- 月度预算：{currency_symbol}{budget:.0f}
+- 可投资金额：{currency_symbol}{investable:.0f}
+
+请生成两段引导文案：
+1. 风险评估引导（10-15字）：引导用户了解自己的风险承受能力
+2. 投资目标引导（10-15字）：引导用户明确投资目标
+
+要求：
+- 语言自然、亲切、专业
+- 不使用"步骤1"、"步骤2"这种机械化表述
+- 根据用户财务状况提供针对性引导
+
+返回JSON格式：
+{{
+  "risk_guidance": "风险评估引导文案",
+  "goal_guidance": "投资目标引导文案"
+}}
+"""
+
+            if locale == "en_US":
+                prompt = f"""You are a professional financial advisor guiding users through risk assessment and investment planning.
+
+User's financial situation:
+- Monthly spending: {currency_symbol}{monthly_avg:.0f}
+- Monthly budget: {currency_symbol}{budget:.0f}
+- Investable amount: {currency_symbol}{investable:.0f}
+
+Generate two guidance texts:
+1. Risk assessment guidance (10-15 words): Guide users to understand their risk tolerance
+2. Investment goal guidance (10-15 words): Guide users to clarify investment goals
+
+Requirements:
+- Natural, friendly, professional language
+- Don't use mechanical phrases like "Step 1", "Step 2"
+- Provide targeted guidance based on user's financial situation
+
+Return JSON format:
+{{
+  "risk_guidance": "Risk assessment guidance text",
+  "goal_guidance": "Investment goal guidance text"
+}}
+"""
+
+            response = client.chat.completions.create(
+                model=self.model,
+                temperature=0.7,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": "你是专业的理财顾问，擅长用简洁亲切的语言引导用户。",
+                    },
+                    {"role": "user", "content": prompt},
+                ],
+                timeout=15,
+            )
+
+            content = response.choices[0].message.content or ""
+            data = json.loads(self._strip_code_fences(content))
+            return data.get("risk_guidance", ""), data.get("goal_guidance", "")
+
+        try:
+            result = _call_llm()
+        except UserFacingError:
+            result = None
+        if result and result[0] and result[1]:
+            return result
+
+        # 后备方案
+        return (
+            i18n.t("recommendation.guidance_fallback_risk"),
+            i18n.t("recommendation.guidance_fallback_goal"),
+        )
 
     @safe_call(timeout=30, fallback=None, error_message="个性化问题生成失败")
     def generate_personalized_questions(

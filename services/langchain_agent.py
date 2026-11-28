@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from typing import Iterable
 
 from dotenv import load_dotenv
@@ -17,6 +16,7 @@ from modules.ledger import (
     normalize_transactions,
 )
 from utils.i18n import I18n
+from utils.model_config import TEXT_MODEL, ModelConfig
 
 load_dotenv()
 
@@ -29,7 +29,7 @@ class LangChainFinanceAgent:
         transactions: Iterable[Transaction | dict],
         *,
         monthly_budget: float = 0.0,
-        model: str = "gpt-4o-mini",
+        model: str = TEXT_MODEL,
         api_key: str | None = None,
         base_url: str | None = None,
         locale: str = "en_US",
@@ -37,8 +37,9 @@ class LangChainFinanceAgent:
         self.transactions = normalize_transactions(transactions)
         self.monthly_budget = monthly_budget
         self.model = model
-        self.api_key = api_key or os.getenv("OPENAI_API_KEY")
-        self.base_url = base_url or os.getenv("OPENAI_BASE_URL")
+        config = ModelConfig.from_env()
+        self.api_key = api_key or config.api_key
+        self.base_url = base_url or config.base_url
         self.currency_symbol = I18n(locale).currency_symbol
 
         if not self.api_key:

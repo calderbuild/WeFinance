@@ -17,6 +17,7 @@ import pytest
 
 from models.entities import Transaction
 from services.recommendation_service import RecommendationService
+from utils.i18n import I18n
 
 
 @pytest.fixture
@@ -201,3 +202,12 @@ def test_parse_llm_json_raises_on_unparseable_content():
 
     with pytest.raises(json.JSONDecodeError):
         RecommendationService._parse_llm_json("not json at all, sorry")
+
+
+def test_guidance_uses_requested_locale_on_fallback(service):
+    for locale in ("zh_CN", "en_US"):
+        i18n = I18n(locale)
+        assert service.generate_guidance_text(locale, 100, 500, 50) == (
+            i18n.t("recommendation.guidance_fallback_risk"),
+            i18n.t("recommendation.guidance_fallback_goal"),
+        )

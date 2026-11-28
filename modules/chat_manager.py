@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import time
 from typing import Iterable, List, Optional
 
@@ -19,6 +18,7 @@ from modules.ledger import (
     transaction_frame,
 )
 from utils.i18n import I18n
+from utils.model_config import ModelConfig
 
 try:  # Optional LangChain integration
     from services.langchain_agent import LangChainFinanceAgent
@@ -47,9 +47,10 @@ class ChatManager:
         self.history: List[dict] = history if history is not None else []
         self.transactions: List[Transaction] = normalize_transactions(transactions or [])
         self.monthly_budget = monthly_budget if monthly_budget is not None else 0.0
-        self.model = model or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-        self.api_key = api_key or os.getenv("OPENAI_API_KEY")
-        self.base_url = base_url or os.getenv("OPENAI_BASE_URL")
+        config = ModelConfig.from_env()
+        self.model = model or config.model
+        self.api_key = api_key or config.api_key
+        self.base_url = base_url or config.base_url
         self.locale = locale or "zh_CN"
         self.i18n = I18n(self.locale)
         self.system_prompt_template = self.i18n.t("chat.system_prompt")

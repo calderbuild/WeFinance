@@ -6,7 +6,6 @@ import base64
 import hashlib
 import json
 import logging
-import os
 import re
 from datetime import date
 from typing import List, Optional
@@ -16,6 +15,7 @@ from openai import OpenAI
 
 from models.entities import LineItem, Transaction
 from utils.error_handling import safe_call
+from utils.model_config import VISION_MODEL, ModelConfig
 from utils.transactions import generate_transaction_id
 
 logger = logging.getLogger(__name__)
@@ -185,9 +185,10 @@ class VisionOCRService:
             api_key: OpenAI兼容API密钥
             base_url: API基础URL
         """
-        self.model = model or os.getenv("OPENAI_MODEL", "gpt-4o")
-        self.api_key = api_key or os.getenv("OPENAI_API_KEY")
-        self.base_url = base_url or os.getenv("OPENAI_BASE_URL")
+        config = ModelConfig.from_env(VISION_MODEL)
+        self.model = model or config.model
+        self.api_key = api_key or config.api_key
+        self.base_url = base_url or config.base_url
 
         if not self.api_key:
             raise ValueError(
