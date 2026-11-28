@@ -67,6 +67,7 @@ def test_pdf_without_renderer_returns_actionable_error(monkeypatch):
     with pytest.raises(UserFacingError) as caught:
         ocr_service._convert_pdf_to_images(b"pdf", "file.pdf")
     assert caught.value.suggestion
+    assert "file.pdf" in caught.value.message
 
 
 def test_installed_pdf_renderer_produces_two_png_pages():
@@ -78,3 +79,18 @@ def test_installed_pdf_renderer_produces_two_png_pages():
         images = ocr_service._convert_pdf_to_images(pdf.getvalue(), "two.pdf")
     assert len(images) == 2
     assert all(data.startswith(bytes.fromhex("89504e47")) for data in images)
+
+
+@pytest.mark.parametrize("pages", [[], [None]])
+def test_render_failures_close_document(monkeypatch, pages):
+    from unittest.mock import MagicMock
+
+    document = MagicMock()
+    document.__len__.return_value = len(pages)
+    document.__iter__.return_value = iter(pages)
+    renderer = Mock()
+    renderer.PdfDocument.return_value = document
+    monkeypatch.setattr(ocr_service, "pdfium", renderer)
+    with pytest.raises((UserFacingError, AttributeError)):
+        ocr_service._convert_pdf_to_images(b"document", "damaged.pdf")
+    document.close.assert_called_once()

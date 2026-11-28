@@ -59,6 +59,7 @@ def _convert_pdf_to_images(file_bytes: bytes, filename: str) -> List[bytes]:
         message = _t(
             "errors.pdf_render_fail",
             "PDF support is not enabled on this server.",
+            filename=filename,
         )
         suggestion = _t(
             "errors.pdf_render_fail_suggestion",
@@ -82,26 +83,24 @@ def _convert_pdf_to_images(file_bytes: bytes, filename: str) -> List[bytes]:
             message, suggestion=suggestion, original_error=exc
         ) from exc
 
-    if len(pdf_doc) == 0:
-        message = _t(
-            "errors.pdf_render_fail",
-            "PDF does not contain any pages: {filename}.",
-            filename=filename,
-        )
-        raise UserFacingError(message)
+    try:
+        if len(pdf_doc) == 0:
+            message = _t(
+                "errors.pdf_render_fail",
+                "PDF does not contain any pages: {filename}.",
+                filename=filename,
+            )
+            raise UserFacingError(message)
 
-    images: List[bytes] = []
-    for page in pdf_doc:
-        bitmap = page.render(scale=PDF_RENDER_SCALE)
-        pil_image = bitmap.to_pil()
-        buffer = io.BytesIO()
-        pil_image.save(buffer, format="PNG")
-        images.append(buffer.getvalue())
-        buffer.close()
-        pil_image.close()
-
-    pdf_doc.close()
-    return images
+        images: List[bytes] = []
+        for page in pdf_doc:
+            bitmap = page.render(scale=PDF_RENDER_SCALE)
+            with bitmap.to_pil() as pil_image, io.BytesIO() as buffer:
+                pil_image.save(buffer, format="PNG")
+                images.append(buffer.getvalue())
+        return images
+    finally:
+        pdf_doc.close()
 
 
 class OCRService:
