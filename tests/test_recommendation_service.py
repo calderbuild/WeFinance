@@ -211,3 +211,19 @@ def test_guidance_uses_requested_locale_on_fallback(service):
             i18n.t("recommendation.guidance_fallback_risk"),
             i18n.t("recommendation.guidance_fallback_goal"),
         )
+
+
+def test_plan_carries_risk_key_independently_of_display_language(service, sample_transactions):
+    for locale in ("zh_CN", "en_US"):
+        plan = service.build_plan(sample_transactions, {"q": 8}, "", locale=locale)
+        assert plan["risk_profile"] == "aggressive"
+        assert plan["risk_level"] == I18n(locale).t("recommendation.risk_name.aggressive")
+
+
+def test_new_assessment_does_not_reuse_previous_allocation(service, monkeypatch):
+    monkeypatch.setattr(service, "_conduct_risk_assessment_llm", lambda *_: ("balanced", {"custom": 1}, []))
+    assert service.conduct_risk_assessment({}, {"monthly_average": 1}) == "balanced"
+    assert service.generate_allocation("balanced") == {"custom": 1}
+    assert service.generate_allocation("aggressive") == service.ALLOCATION_RULES["aggressive"]
+    assert service.conduct_risk_assessment({"q": 6}) == "balanced"
+    assert service.generate_allocation("balanced") == service.ALLOCATION_RULES["balanced"]

@@ -88,7 +88,7 @@ def _generate_cached_recommendation(
     service = RecommendationService()
     transactions = [Transaction(**dict(entry)) for entry in transactions_dump]
     responses = dict(responses_tuple)
-    result = service.generate(
+    result = service.build_plan(
         transactions=transactions,
         responses=responses,
         investment_goal=goal,
@@ -319,13 +319,13 @@ def render() -> None:
     )
 
     # 风险偏好选择（简化为单选）
+    risk_options = {
+        i18n.t(f"recommendation.risk_option_{key}"): key
+        for key in RecommendationService.ALLOCATION_RULES
+    }
     risk_preference = st.radio(
         i18n.t("recommendation.risk_preference_label"),
-        options=[
-            i18n.t("recommendation.risk_option_conservative"),
-            i18n.t("recommendation.risk_option_balanced"),
-            i18n.t("recommendation.risk_option_aggressive"),
-        ],
+        options=list(risk_options),
         index=1,
         key="quick_risk_preference",
         horizontal=True,
@@ -338,14 +338,7 @@ def render() -> None:
         disabled=not goal_input.strip(),
         key="generate_quick_report",
     ):
-        # 映射风险偏好到profile key
-        if "保守" in risk_preference or "Conservative" in risk_preference:
-            risk_profile_key = "conservative"
-        elif "进取" in risk_preference or "Aggressive" in risk_preference:
-            risk_profile_key = "aggressive"
-        else:
-            risk_profile_key = "balanced"
-
+        risk_profile_key = risk_options[risk_preference]
         with st.spinner(i18n.t("recommendation.spinner_quick_report")):
             try:
                 service = RecommendationService()
@@ -476,13 +469,7 @@ def render() -> None:
             # 保存数据到session
             st.session_state["risk_responses"] = answers
             st.session_state["investment_goal"] = goal
-            risk_level_str = results.get("risk_level", "")
-            if "保守" in risk_level_str or "conservative" in risk_level_str.lower():
-                st.session_state["risk_profile_key"] = "conservative"
-            elif "进取" in risk_level_str or "aggressive" in risk_level_str.lower():
-                st.session_state["risk_profile_key"] = "aggressive"
-            else:
-                st.session_state["risk_profile_key"] = "balanced"
+            st.session_state["risk_profile_key"] = results["risk_profile"]
 
             recommendation_payload = [dict(item) for item in results["recommendations"]]
             set_product_recommendations(recommendation_payload)

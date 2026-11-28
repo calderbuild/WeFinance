@@ -44,6 +44,7 @@ class RecommendationService:
         # 详细报告使用GPT-4o完整模型（更强大，适合长文本生成）
         self.report_model = "gpt-4o"
         self._client: OpenAI | None = None
+        self._assessed_allocation: tuple[str, dict] | None = None
 
     def _ensure_client(self) -> OpenAI:
         """Lazy-load OpenAI client."""
@@ -234,7 +235,7 @@ Requirements:
             reasoning = data.get("reasoning", [])
 
             # 验证
-            if risk_profile not in ["conservative", "balanced", "aggressive"]:
+            if risk_profile not in self.ALLOCATION_RULES:
                 logger.warning(f"无效的risk_profile: {risk_profile}")
                 return None
 
@@ -263,14 +264,13 @@ Requirements:
     ) -> str:
         """Map questionnaire responses to a risk profile key (增强版：优先LLM，fallback到规则)."""
 
-        # 尝试LLM评估
+        # 本次评估独立，失败时不能沿用上一笔的配置。
+        self._assessed_allocation = None
         if user_profile:
             llm_result = self._conduct_risk_assessment_llm(responses, user_profile)
             if llm_result:
-                risk_profile, allocation, reasoning = llm_result
-                # 存储LLM推荐的资产配置和推理过程
-                self._llm_allocation = allocation
-                self._llm_reasoning = reasoning
+                risk_profile, allocation, _ = llm_result
+                self._assessed_allocation = (risk_profile, allocation)
                 logger.info(f"使用LLM风险评估结果: {risk_profile}")
                 return risk_profile
 
@@ -287,15 +287,15 @@ Requirements:
         """Return asset allocation percentages based on risk appetite (增强版：优先LLM推荐，fallback到固定规则)."""
 
         # 如果有LLM推荐的配置，使用它
-        if hasattr(self, "_llm_allocation") and self._llm_allocation:
+        if self._assessed_allocation and self._assessed_allocation[0] == risk_profile:
             logger.info("使用LLM推荐的资产配置")
-            return self._llm_allocation
+            return self._assessed_allocation[1].copy()
 
         # Fallback到固定规则
         logger.info("使用fallback资产配置规则")
         return self.ALLOCATION_RULES.get(
             risk_profile, self.ALLOCATION_RULES["balanced"]
-        )
+        ).copy()
 
     @staticmethod
     def _parse_goal(goal_text: str) -> Tuple[str, float | None, int | None]:
@@ -488,15 +488,11 @@ Requirements:
 
         return recs
 
-    def create_plan(
-        self,
-        responses: Dict[str, int],
-        investment_goal: str,
-        transactions: Iterable[Transaction],
-        locale: str,
-    ) -> Tuple[List[Recommendation], Dict[str, float | Dict[str, float]], str]:
-        """High-level orchestrator returning recommendations and derived metrics."""
-
+    def build_plan(
+        self, transactions: Iterable[Transaction], responses: Dict[str, int],
+        investment_goal: str, *, locale: str = "zh_CN",
+    ) -> dict:
+        """返回机器可用的风险键以及同一次评估的本地化结果。"""
         metrics = self.analyze_transactions(transactions)
         # 将metrics作为user_profile传递给LLM风险评估
         risk_key = self.conduct_risk_assessment(responses, user_profile=metrics)
@@ -508,7 +504,25 @@ Requirements:
             locale=locale,
             metrics=metrics,
         )
-        return recs, metrics, risk_name
+        return {
+            "recommendations": recs,
+            "financial_profile": metrics,
+            "risk_level": risk_name,
+            "risk_profile": risk_key,
+            "locale": locale,
+        }
+
+    def create_plan(
+        self,
+        responses: Dict[str, int],
+        investment_goal: str,
+        transactions: Iterable[Transaction],
+        locale: str,
+    ) -> Tuple[List[Recommendation], Dict[str, float | Dict[str, float]], str]:
+        """High-level orchestrator returning recommendations and derived metrics."""
+
+        plan = self.build_plan(transactions, responses, investment_goal, locale=locale)
+        return plan["recommendations"], plan["financial_profile"], plan["risk_level"]
 
     def generate(
         self,
@@ -520,18 +534,9 @@ Requirements:
     ) -> Dict[str, object]:
         """Public API returning recommendation payload for UI consumption."""
 
-        recommendations, metrics, risk_name = self.create_plan(
-            responses=responses,
-            investment_goal=investment_goal,
-            transactions=transactions,
-            locale=locale,
-        )
-        return {
-            "recommendations": recommendations,
-            "financial_profile": metrics,
-            "risk_level": risk_name,
-            "locale": locale,
-        }
+        plan = self.build_plan(transactions, responses, investment_goal, locale=locale)
+        del plan["risk_profile"]  # 保留已发布的四字段协议。
+        return plan
 
     def generate_guidance_text(
         self, locale: str, monthly_avg: float, budget: float, investable: float
