@@ -26,6 +26,7 @@ def test_csv_upload_reaches_insights_and_chat_without_model_key(monkeypatch):
         upload.setattr(st, "file_uploader", upload_csv)
         open_page("bill_upload")
     assert app.session_state["transactions"][0]["merchant"] == "Cafe"
+    assert "$" in app.session_state["analysis_summary"][0]["detail"]
     open_page("spending_insights")
     assert app.session_state["analysis_summary"]
     open_page("advisor_chat")

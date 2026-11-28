@@ -53,20 +53,12 @@ def render() -> None:
         remaining = current_budget - total_spent
 
         # 根据实际数据生成4个示例问题
-        if i18n.locale == "zh_CN":
-            sample_questions = [
-                f"我这个月{top_category}花了多少？",
-                f"还剩{remaining:.0f}元预算，怎么合理安排？",
-                f"我的{top_category}消费算高吗？如何优化？",
-                "给我一个适合我的理财建议",
-            ]
-        else:
-            sample_questions = [
-                f"How much have I spent on {top_category} this month?",
-                f"I have {i18n.currency_symbol}{remaining:.0f} left in my budget -- how should I plan it?",
-                f"Is my {top_category} spending too high? How can I cut it down?",
-                "Give me a financial recommendation suited to me",
-            ]
+        sample_questions = [
+            i18n.t("chat.sample_category_spent", category=top_category),
+            i18n.t("chat.sample_budget_left", remaining=remaining, currency=i18n.currency_symbol),
+            i18n.t("chat.sample_category_advice", category=top_category),
+            i18n.t("chat.sample_personal_advice"),
+        ]
     else:
         # 无数据时显示通用问题
         sample_questions = [

@@ -9,10 +9,10 @@ from typing import Iterable, List
 import pandas as pd
 import streamlit as st
 
-from models.entities import OCRParseResult, Transaction
+from models.entities import OCRParseResult, SpendingInsight, Transaction
 from modules.analysis import generate_insights
 from modules.bill_import import parse_manual_input, parse_structured_file
-from services.ocr_service import MAX_FILE_SIZE_BYTES, OCRService
+from services.ocr_service import MAX_FILE_SIZE_BYTES, MAX_FILE_SIZE_MB, OCRService
 from utils.error_handling import UserFacingError
 from utils.session import (
     get_i18n,
@@ -27,7 +27,6 @@ from utils.ui_components import (
 )
 
 STRUCTURED_FILE_EXTENSIONS = {".csv", ".xlsx", ".xls"}
-MAX_FILE_SIZE_MB = MAX_FILE_SIZE_BYTES // (1024 * 1024)
 
 
 def _is_structured_file(filename: str) -> bool:
@@ -35,6 +34,13 @@ def _is_structured_file(filename: str) -> bool:
 
     suffix = Path(filename or "").suffix.lower()
     return suffix in STRUCTURED_FILE_EXTENSIONS
+
+
+def _save_import_insights(transactions: List[Transaction], locale: str) -> list[SpendingInsight]:
+    """以当前界面语言生成本次导入的摘要并保存展示副本。"""
+    insights = generate_insights(transactions, locale=locale)
+    set_analysis_summary(insight.model_dump() for insight in insights)
+    return insights
 
 
 def _render_manual_entry(i18n) -> None:
@@ -47,9 +53,7 @@ def _render_manual_entry(i18n) -> None:
         st.session_state["ocr_results"] = []
         st.session_state["uploaded_files_count"] = 0
 
-        insights = generate_insights(transactions)
-        insight_payload = [ins.model_dump() for ins in insights]
-        set_analysis_summary(insight_payload)
+        insights = _save_import_insights(transactions, i18n.locale)
 
         st.success(i18n.t("bill_upload.manual_success", count=len(transactions)))
         st.session_state.setdefault("manual_entries", [])
@@ -481,9 +485,7 @@ def render() -> None:
         st.session_state["ocr_raw_text"] = "\n\n".join(raw_texts)
         st.session_state["ocr_results"] = serialized_results
         st.session_state["uploaded_files_count"] = len(serialized_results)
-        insights = generate_insights(transactions)
-        insight_payload = [ins.model_dump() for ins in insights]
-        set_analysis_summary(insight_payload)
+        insights = _save_import_insights(transactions, i18n.locale)
         st.success(i18n.t("bill_upload.success", count=len(transactions)))
         st.session_state["show_manual_entry"] = False
         _render_analysis(transactions, insights, serialized_results, i18n)

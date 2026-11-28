@@ -293,6 +293,17 @@
     "anomaly_none": "No anomalies detected.",
     "footer_note": "This view re-aggregates your uploaded bill data from a different angle. It adds no new data source and is not a business decision on its own."
   },
+  "health_card": {
+    "title": "Financial Health",
+    "budget": "Budget",
+    "spent": "Spent",
+    "remaining": "Remaining",
+    "usage": "Usage",
+    "healthy": "Healthy",
+    "good": "Good",
+    "caution": "Caution",
+    "overspent": "Overspent"
+  },
   "chat": {
     "title": "💬 Conversational Financial Advisor",
     "subtitle": "Ask about budgets, spending, and investing. Get personalised guidance.",
@@ -300,6 +311,10 @@
     "budget_help": "Used to calculate remaining budget. Set it based on your disposable income.",
     "current_budget_info": "Using monthly budget: {budget} (change in sidebar)",
     "sample_title": "💡 Sample questions:",
+    "sample_category_spent": "How much have I spent on {category} this month?",
+    "sample_budget_left": "I have {currency}{remaining:.0f} left in my budget -- how should I plan it?",
+    "sample_category_advice": "Is my {category} spending too high? How can I cut it down?",
+    "sample_personal_advice": "Give me a financial recommendation suited to me",
     "sample_q1": "How much can I still spend this month?",
     "sample_q2": "Where am I spending the most recently?",
     "sample_q3": "What is an ETF?",

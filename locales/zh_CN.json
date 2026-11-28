@@ -293,6 +293,17 @@
     "anomaly_none": "未检测到异常交易。",
     "footer_note": "本视图基于你已上传的账单数据重新聚合展示，不新增数据来源，不构成经营决策依据。"
   },
+  "health_card": {
+    "title": "财务健康",
+    "budget": "月度预算",
+    "spent": "已支出",
+    "remaining": "剩余",
+    "usage": "使用率",
+    "healthy": "健康",
+    "good": "良好",
+    "caution": "注意",
+    "overspent": "超支"
+  },
   "chat": {
     "title": "💬 对话式财务顾问",
     "subtitle": "向AI提问预算、消费和理财相关问题，获得个性化建议。",
@@ -300,6 +311,10 @@
     "budget_help": "用于计算本月剩余额度，建议结合实际每月可支配收入设置。",
     "current_budget_info": "使用月度预算：{budget}（可在侧边栏修改）",
     "sample_title": "💡 示例问题：",
+    "sample_category_spent": "我这个月{category}花了多少？",
+    "sample_budget_left": "还剩{remaining:.0f}元预算，怎么合理安排？",
+    "sample_category_advice": "我的{category}消费算高吗？如何优化？",
+    "sample_personal_advice": "给我一个适合我的理财建议",
     "sample_q1": "我这个月还能花多少？",
     "sample_q2": "我最近在哪方面花钱最多？",
     "sample_q3": "什么是ETF？",
