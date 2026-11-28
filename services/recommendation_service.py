@@ -22,6 +22,42 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 
+# 高级问卷选项数量常量，便于统一维护
+QUESTION_OPTION_COUNT = 3
+
+
+def normalize_question_options(raw_options: Iterable[Any]) -> List[Tuple[str, int]]:
+    """将不同格式的选项统一为(label, score)结构，避免LLM输出差异导致崩溃"""
+
+    normalized: List[Tuple[str, int]] = []
+    for option in raw_options or []:
+        label: str | None = None
+        score_value: Any = None
+
+        if isinstance(option, dict):
+            label = option.get("label") or option.get("text") or option.get("option")
+            score_value = option.get("score") or option.get("value")
+        elif isinstance(option, (list, tuple)) and len(option) >= 2:
+            label = str(option[0])
+            score_value = option[1]
+        else:
+            continue
+
+        if not label:
+            continue
+
+        try:
+            score_int = int(score_value)
+        except (TypeError, ValueError):
+            continue
+
+        normalized.append((str(label), score_int))
+
+    if len(normalized) < QUESTION_OPTION_COUNT:
+        return []
+    return normalized[:QUESTION_OPTION_COUNT]
+
+
 class RecommendationService:
     """Generate risk-aware allocation plans with explainable rationale."""
 
@@ -641,7 +677,8 @@ Return JSON format:
             return None
 
         # 分析用户消费数据
-        metrics = self.analyze_transactions(transactions)
+        txn_list = list(transactions)
+        metrics = self.analyze_transactions(txn_list)
         monthly_avg = float(metrics.get("monthly_average", 0.0) or 0.0)
         volatility = float(metrics.get("spending_volatility", 0.0) or 0.0)
         investable = float(metrics.get("investable_amount", 0.0) or 0.0)
@@ -653,8 +690,6 @@ Return JSON format:
         # 消费特征分析
         top_category = next(iter(breakdown.keys())) if breakdown else "其他"
         top_category_share = next(iter(breakdown.values())) if breakdown else 0
-
-        txn_list = list(transactions)
 
         if locale == "en_US":
             system_prompt = """You are a professional financial advisor. Generate 3-5 personalized risk assessment questions based on user's real spending data."""
@@ -770,14 +805,20 @@ Requirements:
                 logger.warning(f"生成的问题数量不足: {len(questions)}")
                 return None
 
-            # 验证格式
-            for q in questions:
-                if not all(key in q for key in ["id", "question", "options"]):
-                    logger.warning("问题格式不完整")
+            question_ids = set()
+            for question in questions:
+                question_id = question.get("id")
+                options = question.get("options", [])
+                if (not question_id or str(question_id) in question_ids
+                        or not isinstance(question.get("question"), str)
+                        or not question["question"].strip()):
+                    logger.warning("问卷缺少有效的问题或唯一标识")
                     return None
-                if len(q["options"]) != 3:
-                    logger.warning(f"选项数量不是3个: {len(q['options'])}")
+                normalized = normalize_question_options(options)
+                if len(options) != QUESTION_OPTION_COUNT or len({label for label, _ in normalized}) != QUESTION_OPTION_COUNT:
+                    logger.warning("问题缺少三个可选答案")
                     return None
+                question_ids.add(str(question_id))
 
             logger.info(f"成功生成{len(questions)}个个性化问题")
             return questions
@@ -834,14 +875,16 @@ Requirements:
             categories[cat] = categories.get(cat, 0) + txn.amount
 
         # 消费类别详情（按 locale 选择货币符号，避免英文报告里混入人民币符号）
-        currency = "$" if locale == "en_US" else "¥"
-        unknown_merchant = "Unknown merchant" if locale == "en_US" else "未知商户"
-        category_details = "\n".join(
-            f"  - **{cat}**: {currency}{amount:,.2f} ({amount / total_amount * 100:.1f}%)"
-            for cat, amount in sorted(
-                categories.items(), key=lambda x: x[1], reverse=True
-            )
-        )
+        i18n = I18n("en_US" if locale == "en_US" else "zh_CN")
+        currency = i18n.currency_symbol
+        unknown_merchant = i18n.t("common.unknown_merchant")
+        category_lines = []
+        for cat, amount in sorted(categories.items(), key=lambda item: item[1], reverse=True):
+            line = f"  - **{cat}**: {currency}{amount:,.2f}"
+            if total_amount:
+                line += f" ({amount / total_amount * 100:.1f}%)"
+            category_lines.append(line)
+        category_details = "\n".join(category_lines)
 
         # 完整交易明细（供LLM深入分析）
         transaction_details = "\n".join(
@@ -849,13 +892,8 @@ Requirements:
             for t in sorted(txn_list, key=lambda x: x.date)
         )
 
-        # 风险映射
-        risk_map = {
-            "conservative": "保守型",
-            "balanced": "平衡型",
-            "aggressive": "进取型",
-        }
-        risk_name_cn = risk_map.get(risk_profile, "平衡型")
+        risk_key = risk_profile if risk_profile in self.ALLOCATION_RULES else "balanced"
+        risk_name = i18n.t(f"recommendation.risk_name.{risk_key}")
 
         # 资产配置详情
         allocation_details = "\n".join(
@@ -873,7 +911,7 @@ Requirements:
 - Monthly Spending: ${monthly_avg:,.2f}
 - Spending Volatility: {volatility:.2%}
 - Investable Amount: ${investable:,.2f}/month
-- Risk Tolerance: {risk_profile} ({risk_name_cn})
+- Risk Tolerance: {risk_profile} ({risk_name})
 - Investment Goal: {investment_goal or "Not specified"}
 - Total Transactions: {len(txn_list)} records, ${total_amount:,.2f}
 
@@ -964,7 +1002,7 @@ Format Requirements:
 - 月均消费：¥{monthly_avg:,.2f}
 - 消费波动率：{volatility:.2%}
 - 可投资金额：¥{investable:,.2f}/月
-- 风险偏好：{risk_profile} ({risk_name_cn})
+- 风险偏好：{risk_profile} ({risk_name})
 - 投资目标：{investment_goal or "未明确指定"}
 - 交易记录：{len(txn_list)}笔，累计¥{total_amount:,.2f}
 

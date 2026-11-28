@@ -2,55 +2,23 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List, Tuple
+from typing import Dict, List, Tuple
 
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
 from models.entities import Recommendation, Transaction
-from services.recommendation_service import RecommendationService
+from services.recommendation_service import (
+    RecommendationService,
+    normalize_question_options,
+)
 from utils import session as session_utils
 from utils.session import get_i18n, get_monthly_budget, set_product_recommendations
 from utils.ui_components import (
     render_financial_health_card,
     responsive_width_kwargs,
 )
-
-# 高级问卷选项数量常量，便于统一维护
-QUESTION_OPTION_COUNT = 3
-
-
-def _normalize_question_options(raw_options: Iterable[Any]) -> List[Tuple[str, int]]:
-    """将不同格式的选项统一为(label, score)结构，避免LLM输出差异导致崩溃"""
-
-    normalized: List[Tuple[str, int]] = []
-    for option in raw_options or []:
-        label: str | None = None
-        score_value: Any = None
-
-        if isinstance(option, dict):
-            label = option.get("label") or option.get("text") or option.get("option")
-            score_value = option.get("score") or option.get("value")
-        elif isinstance(option, (list, tuple)) and len(option) >= 2:
-            label = str(option[0])
-            score_value = option[1]
-        else:
-            continue
-
-        if not label:
-            continue
-
-        try:
-            score_int = int(score_value)
-        except (TypeError, ValueError):
-            continue
-
-        normalized.append((str(label), score_int))
-
-    if len(normalized) < QUESTION_OPTION_COUNT:
-        return []
-    return normalized[:QUESTION_OPTION_COUNT]
 
 
 def _get_fallback_questions(i18n) -> List[Dict[str, object]]:
@@ -127,7 +95,7 @@ def _collect_risk_answers(
             or f"问题 {idx + 1}"
         )
 
-        normalized_options = _normalize_question_options(question.get("options", []))
+        normalized_options = normalize_question_options(question.get("options", []))
         if not normalized_options:
             st.warning(i18n.t("recommendation.option_load_error", prompt=prompt))
             continue
@@ -413,22 +381,24 @@ def render() -> None:
     ):
         st.caption(i18n.t("recommendation.advanced_mode_caption"))
 
-        # 生成个性化问题（LLM动态生成）
-        with st.spinner(i18n.t("common.loading")):
-            service = RecommendationService()
-            questions = service.generate_personalized_questions(
-                transactions=transactions,
-                budget=budget,
-                locale=locale,
-            )
+        service = RecommendationService()
+        metrics = service.analyze_transactions(transactions)
+        context = (metrics, len(transactions), budget, locale)
+        cached = st.session_state.get("investment_questionnaire")
+        if cached is None or cached["context"] != context:
+            with st.spinner(i18n.t("common.loading")):
+                questions = service.generate_personalized_questions(transactions, budget, locale)
+            cached = {"context": context, "questions": questions}
+            st.session_state["investment_questionnaire"] = cached
 
-        # 如果LLM生成失败，使用后备问题
+        questions = cached["questions"]
         if not questions:
             st.info(i18n.t("recommendation.fallback_questionnaire_notice"))
+            if st.button(i18n.t("recommendation.retry_questions"), key="retry_questions"):
+                st.session_state["investment_questionnaire"] = None
+                st.rerun()
             questions = _get_fallback_questions(i18n)
 
-        # 计算财务指标用于生成引导文案
-        metrics = service.analyze_transactions(transactions)
         monthly_avg = float(metrics.get("monthly_average", 0.0) or 0.0)
         investable = float(metrics.get("investable_amount", 0.0) or 0.0)
 

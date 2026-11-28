@@ -114,3 +114,30 @@ def test_chat_uses_prior_turns_and_only_caches_completed_streams(monkeypatch):
         ]
         assert len(app.session_state["chat_cache"]) == index
     assert len(app.session_state["chat_history"]) == 6
+
+
+def test_investment_questionnaire_stays_stable_while_answering(monkeypatch, sample_transactions):
+    from services.recommendation_service import RecommendationService
+
+    calls = []
+
+    def questions(self, transactions, budget, locale):
+        calls.append(budget)
+        return [{"id": "q", "question": f"Round {len(calls)}",
+                 "options": [{"label": label, "score": score}
+                             for score, label in enumerate(("Low", "Medium", "High"), 1)]}]
+
+    monkeypatch.setattr(RecommendationService, "generate_personalized_questions", questions)
+    app = AppTest.from_file("app.py", default_timeout=30).run()
+    app.session_state["transactions"] = [t.model_dump(mode="json") for t in sample_transactions]
+    app.session_state["selected_page"] = "investment_recs"
+    app.run()
+    question = app.radio(key="risk_advanced_q_0")
+    question.set_value("High").run()
+    assert not app.exception
+    assert app.radio(key="risk_advanced_q_0").label == "Round 1"
+    assert app.radio(key="risk_advanced_q_0").value == "High"
+    assert len(calls) == 1
+    app.session_state["transactions"] = [sample_transactions[0].model_dump(mode="json")]
+    app.run()
+    assert app.radio(key="risk_advanced_q_0").label == "Round 2"

@@ -245,3 +245,45 @@ def test_assessment_uses_profile_from_real_transactions(service, monkeypatch):
     assert "Monthly spending: $1234.00" in prompt
     assert "Investable amount: $123.40" in prompt
     assert plan["risk_profile"] == "balanced"
+
+
+def test_model_questionnaire_counts_generator_and_rejects_incomplete_response(service, monkeypatch):
+    import json
+    from unittest.mock import MagicMock
+
+    client = MagicMock()
+    monkeypatch.setattr(service, "_ensure_client", lambda: client)
+    create = client.chat.completions.create
+    questions = [{"id": str(i), "question": f"Question {i}",
+                  "options": [{"label": str(n), "score": n} for n in (1, 2, 3)]} for i in range(3)]
+    create.return_value.choices[0].message.content = json.dumps({"questions": questions})
+    txn = _txn("1", 0, "Food", 10)
+    assert service.generate_personalized_questions(iter([txn]), 100, "en_US") == questions
+    assert "Total transactions: 1 records" in create.call_args.kwargs["messages"][-1]["content"]
+    for invalid in (
+        [questions[0]] * 3,
+        [*questions[:2], {**questions[2], "options": [{}, {}, {}]}],
+        [*questions[:2], {**questions[2], "options": [{"label": "Same", "score": 1}] * 3}],
+    ):
+        create.return_value.choices[0].message.content = json.dumps({"questions": invalid})
+        assert service.generate_personalized_questions([txn], 100, "en_US") is None
+    create.return_value.choices[0].message.content = '{"questions": []}'
+    assert service.generate_personalized_questions([txn], 100, "en_US") is None
+
+
+@pytest.mark.parametrize("locale", ["en_US", "zh_CN", "unknown"])
+def test_detailed_report_handles_net_zero_ledger(service, monkeypatch, locale):
+    from unittest.mock import MagicMock
+
+    client = MagicMock()
+    monkeypatch.setattr(service, "_ensure_client", lambda: client)
+    create = client.chat.completions.create
+    create.return_value.choices[0].message.content = "  report  "
+    txns = [_txn("sale", 1, "Food", 10), _txn("refund", 0, "Food", -10)]
+    result = service.generate_detailed_report(txns, {}, "", "balanced",
+                                              service.analyze_transactions(txns), locale)
+    assert result == "report"
+    assert create.call_args.kwargs["model"] == service.report_model
+    prompt = create.call_args.kwargs["messages"][-1]["content"]
+    assert I18n("en_US" if locale == "en_US" else "zh_CN").t("recommendation.risk_name.balanced") in prompt
+    assert "Food" in prompt

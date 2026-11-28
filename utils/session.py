@@ -40,6 +40,7 @@ DEFAULT_STATE: Dict[str, Any] = {
     "trusted_merchants": [],
     "anomaly_message": "",
     "anomaly_report_cache": None,
+    "investment_questionnaire": None,
     "locale": "en_US",
     "chat_cache": {},
     "chat_cache_version": 0,

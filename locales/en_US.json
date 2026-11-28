@@ -495,6 +495,7 @@
     "btn_download_short": "💾 Download",
     "advanced_mode_label": "🔧 Advanced mode: full risk assessment questionnaire (optional)",
     "advanced_mode_caption": "For users who need detailed risk assessment through multi-dimensional questionnaire.",
+    "retry_questions": "Retry personalized questions",
     "fallback_questionnaire_notice": "Using simplified questionnaire",
     "fallback_q1_prompt": "What level of loss can you accept?",
     "fallback_q1_option1": "Within 5%, almost no losses",

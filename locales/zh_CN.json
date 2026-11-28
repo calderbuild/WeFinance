@@ -495,6 +495,7 @@
     "btn_download_short": "💾 下载报告",
     "advanced_mode_label": "🔧 高级模式：完整风险评估问卷（可选）",
     "advanced_mode_caption": "适合需要精细化风险评估的用户，通过多维度问卷深度分析您的风险承受能力。",
+    "retry_questions": "重试个性化问卷",
     "fallback_questionnaire_notice": "使用简化版问卷（智能问题生成暂时不可用）",
     "fallback_q1_prompt": "您能接受的最大亏损是多少？",
     "fallback_q1_option1": "5%以内，几乎不能亏损",
