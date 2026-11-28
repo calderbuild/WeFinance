@@ -1,4 +1,5 @@
 import { AnnaAppRuntime } from "/static/anna-apps/_sdk/latest/index.js";
+import { currencyOf, DEFAULT_BUDGET, migrateBudgets, overviewCurrencyOf, spendingOverview } from "./budget.mjs";
 
 // Real tool_ids minted on the Executa Hub -- must stay in sync with
 // anna_app/manifest.json's required_executas and each executa.json.
@@ -7,8 +8,6 @@ const TOOL_IDS = {
   chat: "tool-calderbuild-wefinance-advisor-chat-zm45qs9z",
   recommend: "tool-calderbuild-wefinance-investment-recommendations-r2q5jdey",
 };
-
-const DEFAULT_BUDGET = 5000;
 
 const state = {
   transactions: [],
@@ -113,27 +112,6 @@ async function persistBudget() {
   await anna.storage.set({ key: "budgets", value: state.budgets });
 }
 
-function budgetFor(budgets, currency) {
-  const value = budgets[currency];
-  return typeof value === "number" && value >= 0 ? value : DEFAULT_BUDGET;
-}
-
-// Older versions stored one number under "budget". It belongs to whatever
-// currency the overview was showing, which is the currency it opens in now.
-function migrateBudgets(storedBudgets, legacyBudget, currency) {
-  if (storedBudgets && typeof storedBudgets === "object" && !Array.isArray(storedBudgets)) {
-    return storedBudgets;
-  }
-  if (typeof legacyBudget === "number" && legacyBudget >= 0) {
-    return { [currency]: legacyBudget };
-  }
-  return {};
-}
-
-function monthKey(dateStr) {
-  return typeof dateStr === "string" ? dateStr.slice(0, 7) : "";
-}
-
 function formatMoney(amount, currency, digits = 0) {
   const value = Number(amount || 0);
   const fraction = { minimumFractionDigits: digits, maximumFractionDigits: digits };
@@ -153,31 +131,6 @@ function currencySymbol(currency) {
   } catch {
     return currency;
   }
-}
-
-function mostCommon(values) {
-  const counts = new Map();
-  for (const v of values) counts.set(v, (counts.get(v) || 0) + 1);
-  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-}
-
-const currencyOf = (t) => t.currency || "USD";
-
-function latestMonthOf(transactions) {
-  return transactions
-    .map((t) => monthKey(t.date))
-    .filter(Boolean)
-    .sort()
-    .at(-1);
-}
-
-// The currency most of the latest month's rows are in (USD when there are none).
-function overviewCurrencyOf(transactions) {
-  const latestMonth = latestMonthOf(transactions);
-  const latestMonthTxns = transactions.filter((t) => monthKey(t.date) === latestMonth);
-  return (
-    mostCommon((latestMonthTxns.length ? latestMonthTxns : transactions).map(currencyOf)) || "USD"
-  );
 }
 
 function formatMonthLabel(key) {
@@ -219,28 +172,13 @@ function renderOverview() {
   empty.hidden = true;
   content.hidden = false;
 
-  // "This month" tracks the app's own data (latest scanned transaction),
-  // not the device clock -- a personal ledger's current period is defined
-  // by what's actually been scanned, not by wall-clock date.
-  const latestMonth = latestMonthOf(state.transactions);
-
-  // Amounts only add up within one currency. The overview follows the
-  // currency most of this month's rows are in and says how many rows it left
-  // out, rather than summing yuan into dollars under a "$".
-  const currency = overviewCurrencyOf(state.transactions);
-  const inCurrency = state.transactions.filter((t) => currencyOf(t) === currency);
-  const otherCount = state.transactions.length - inCurrency.length;
+  const { currency, otherCount, budget, totalSpent, remaining, usageRate, monthRows, categoryRows } =
+    spendingOverview(state.transactions, state.budgets);
   const note = document.getElementById("overview-currency-note");
   note.hidden = otherCount === 0;
   note.textContent = `Totals are in ${currency}. ${otherCount} transaction(s) in other currencies aren't included.`;
   document.getElementById("budget-currency").textContent = currencySymbol(currency);
   state.overviewCurrency = currency;
-  const budget = budgetFor(state.budgets, currency);
-
-  const thisMonthTxns = inCurrency.filter((t) => monthKey(t.date) === latestMonth);
-  const totalSpent = thisMonthTxns.reduce((sum, t) => sum + (Number(t.amount) || 0), 0);
-  const remaining = budget - totalSpent;
-  const usageRate = budget > 0 ? (totalSpent / budget) * 100 : 0;
 
   let statusLabel = "Healthy";
   let statusType = "healthy";
@@ -270,26 +208,8 @@ function renderOverview() {
   fill.style.width = `${Math.min(usageRate, 100)}%`;
   fill.className = `usage-bar-fill ${statusType === "healthy" ? "" : statusType}`.trim();
 
-  const monthTotals = new Map();
-  for (const t of inCurrency) {
-    const key = monthKey(t.date);
-    if (!key) continue;
-    monthTotals.set(key, (monthTotals.get(key) || 0) + (Number(t.amount) || 0));
-  }
-  const monthRows = [...monthTotals.entries()]
-    .sort((a, b) => a[0].localeCompare(b[0]))
-    .slice(-6)
-    .map(([key, amount]) => ({ label: formatMonthLabel(key), amount }));
-  renderBarList(document.getElementById("trend-months"), monthRows, currency);
-
-  const categoryTotals = new Map();
-  for (const t of thisMonthTxns) {
-    const key = t.category || "Other";
-    categoryTotals.set(key, (categoryTotals.get(key) || 0) + (Number(t.amount) || 0));
-  }
-  const categoryRows = [...categoryTotals.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .map(([label, amount]) => ({ label, amount }));
+  const months = monthRows.map(({ key, amount }) => ({ label: formatMonthLabel(key), amount }));
+  renderBarList(document.getElementById("trend-months"), months, currency);
   renderBarList(document.getElementById("trend-categories"), categoryRows, currency);
 }
 
