@@ -15,6 +15,7 @@ from modules.analysis import (
     calculate_spending_trend,
     compute_anomaly_report,
     detect_anomalies,
+    forecast_spending_trend,
     generate_insights,
 )
 
@@ -181,7 +182,7 @@ def test_monthly_category_change_compares_distinct_months(monkeypatch):
     ]
     from unittest.mock import patch
 
-    with patch("modules.analysis._generate_personalized_actions_llm", return_value=None) as actions:
+    with patch("modules.analysis.generate_saving_actions", return_value=None) as actions:
         change = next(i for i in generate_insights(transactions, "en_US") if i.delta is not None)
     assert actions.call_args.kwargs["context"] == {"monthly_total": 40, "category_ratio": 75}
     assert change.delta == pytest.approx(50)
@@ -197,3 +198,27 @@ def test_same_dining_savings_rule_in_both_languages(monkeypatch, locale, saving)
     change = next(i for i in generate_insights(txns, locale) if i.delta is not None)
     assert saving in change.actions[0]
     assert change.delta == 20
+
+
+def test_forecast_and_actions_take_numbers_from_ledger(monkeypatch, dummy_env_api_key):
+    from unittest.mock import MagicMock
+
+    client = MagicMock()
+    monkeypatch.setattr("services.insight_narratives.OpenAI", lambda **kwargs: client)
+    create = client.chat.completions.create
+    result = MagicMock()
+    result.choices[0].message.content = "  Spending rises.  "
+    create.return_value = result
+    txns = [
+        _txn(str(month), 0, "Shop", "Food", month * 10, base=date(2025, month, 1))
+        for month in (1, 2, 3)
+    ]
+    forecast = forecast_spending_trend(txns, periods_ahead=2, locale="en_US")
+    assert forecast["forecast"]["amount"].tolist() == pytest.approx([40, 50])
+    assert forecast["decision_log"]["risk_flag"] == "up"
+    assert forecast["narrative"] == "Spending rises."
+    assert not forecast_spending_trend(txns[:1])["forecast"]["amount"].size
+    assert create.call_count == 1
+    result.choices[0].message.content = '```json\n[{"action": "Pack lunch", "potential_save": 5}]\n```'
+    change = next(i for i in generate_insights(txns, "en_US") if i.delta is not None)
+    assert change.actions == ["Pack lunch, potential save $5/month"]

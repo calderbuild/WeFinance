@@ -36,7 +36,7 @@ def test_runtime_import_boundaries():
         package = module.split(".")[0]
         if package in {"modules", "services", "utils", "models"}:
             assert not roots & {"app", "pages"}, f"{module} 反向依赖页面"
-        if package == "pages":
+        if package == "pages" or module == "modules.analysis":
             assert not roots & {"openai", "langchain_openai"}, f"{module} 直接访问模型 SDK"
         if package == "models" or module in {"modules.bill_import", "modules.ledger"}:
             assert not roots & {"app", "pages", "services", "streamlit", "openai"}
