@@ -227,3 +227,21 @@ def test_new_assessment_does_not_reuse_previous_allocation(service, monkeypatch)
     assert service.generate_allocation("aggressive") == service.ALLOCATION_RULES["aggressive"]
     assert service.conduct_risk_assessment({"q": 6}) == "balanced"
     assert service.generate_allocation("balanced") == service.ALLOCATION_RULES["balanced"]
+
+
+def test_assessment_uses_profile_from_real_transactions(service, monkeypatch):
+    from unittest.mock import MagicMock
+
+    client = MagicMock()
+    response = MagicMock()
+    response.choices[0].message.content = '{"risk_profile":"balanced","allocation":{"Bond Funds":1},"reasoning":[]}'
+    client.chat.completions.create.return_value = response
+    monkeypatch.setattr(service, "_ensure_client", lambda: client)
+    txns = [_txn("a", 0, "Food", 1234)]
+    plan = service.build_plan(txns, {"q": 6}, "", locale="en_US")
+    prompt = client.chat.completions.create.call_args.kwargs["messages"][-1]["content"]
+    assert "Bond Funds 100%" in plan["recommendations"][0].summary
+    assert "recommendation.assets." not in plan["recommendations"][0].summary
+    assert "Monthly spending: $1234.00" in prompt
+    assert "Investable amount: $123.40" in prompt
+    assert plan["risk_profile"] == "balanced"

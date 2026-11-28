@@ -171,3 +171,17 @@ def test_generate_insights_translates_category_name_for_display():
     concentration = next(i for i in insights if "spending category" in i.detail.lower())
     assert "Shopping" in concentration.detail
     assert "购物" not in concentration.detail
+
+
+def test_monthly_category_change_compares_distinct_months(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    transactions = [
+        _txn(f"{month}{category}", 0, "Shop", category, amount, base=date(2025, month, 1))
+        for month, category, amount in [(1, "Food", 20), (1, "Travel", 10), (2, "Food", 30), (2, "Travel", 10)]
+    ]
+    from unittest.mock import patch
+
+    with patch("modules.analysis._generate_personalized_actions_llm", return_value=None) as actions:
+        change = next(i for i in generate_insights(transactions, "en_US") if i.delta is not None)
+    assert actions.call_args.kwargs["context"] == {"monthly_total": 40, "category_ratio": 75}
+    assert change.delta == pytest.approx(50)

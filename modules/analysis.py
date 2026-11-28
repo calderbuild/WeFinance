@@ -492,12 +492,11 @@ def _month_over_month_insight(
     month_totals = (
         monthly.groupby(["year_month", "category"])["amount"].sum().reset_index()
     )
-    if month_totals["year_month"].nunique() < 2:
+    periods = month_totals["year_month"].drop_duplicates().sort_values()
+    if len(periods) < 2:
         return None
 
-    month_totals.sort_values("year_month", inplace=True)
-    latest_period = month_totals["year_month"].iloc[-1]
-    previous_period = month_totals["year_month"].iloc[-2]
+    previous_period, latest_period = periods.iloc[-2:]
 
     latest = month_totals[month_totals["year_month"] == latest_period]
     prev = month_totals[month_totals["year_month"] == previous_period]
@@ -526,7 +525,7 @@ def _month_over_month_insight(
     delta_amount = top["amount_latest"] - top["amount_prev"]
 
     # 计算月总支出和类别占比（用于LLM上下文）
-    monthly_total = df["amount"].sum()
+    monthly_total = latest["amount"].sum()
     category_ratio = (
         (top["amount_latest"] / monthly_total * 100) if monthly_total > 0 else 0
     )

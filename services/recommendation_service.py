@@ -123,9 +123,9 @@ class RecommendationService:
             return None
 
         score = sum(responses.values())
-        monthly_avg = float(user_profile.get("monthly_avg", 0))
-        volatility = float(user_profile.get("volatility", 0))
-        investable = float(user_profile.get("investable", 0))
+        monthly_avg = float(user_profile.get("monthly_average", user_profile.get("monthly_avg", 0)))
+        volatility = float(user_profile.get("spending_volatility", user_profile.get("volatility", 0)))
+        investable = float(user_profile.get("investable_amount", user_profile.get("investable", 0)))
 
         if locale == "en_US":
             prompt = f"""You are a professional financial advisor. Assess user's true risk tolerance comprehensively.
@@ -260,14 +260,14 @@ Requirements:
             return None
 
     def conduct_risk_assessment(
-        self, responses: Dict[str, int], user_profile: Dict[str, float] | None = None
+        self, responses: Dict[str, int], user_profile: Dict[str, float] | None = None, *, locale: str = "zh_CN"
     ) -> str:
         """Map questionnaire responses to a risk profile key (增强版：优先LLM，fallback到规则)."""
 
         # 本次评估独立，失败时不能沿用上一笔的配置。
         self._assessed_allocation = None
         if user_profile:
-            llm_result = self._conduct_risk_assessment_llm(responses, user_profile)
+            llm_result = self._conduct_risk_assessment_llm(responses, user_profile, locale)
             if llm_result:
                 risk_profile, allocation, _ = llm_result
                 self._assessed_allocation = (risk_profile, allocation)
@@ -360,19 +360,6 @@ Requirements:
             ratio = 0.3
         return round(monthly_avg * ratio, 2)
 
-    def _format_allocation_desc(
-        self, allocation: Dict[str, float], i18n: I18n
-    ) -> Tuple[str, str]:
-        allocation_desc = ", ".join(
-            f"{i18n.t('recommendation.assets.' + asset)} {percentage * 100:.0f}%"
-            for asset, percentage in allocation.items()
-        )
-        allocation_rationale = "\n".join(
-            f"- {i18n.t('recommendation.assets.' + asset)}: {percentage * 100:.0f}%"
-            for asset, percentage in allocation.items()
-        )
-        return allocation_desc, allocation_rationale
-
     def analyze_transactions(
         self, transactions: Iterable[Transaction]
     ) -> Dict[str, float | Dict[str, float]]:
@@ -412,7 +399,10 @@ Requirements:
 
         i18n = I18n(locale)
         allocation = self.generate_allocation(risk_profile)
-        allocation_desc, _ = self._format_allocation_desc(allocation, i18n)
+        asset_labels = i18n.translations.get("recommendation", {}).get("assets", {})
+        allocation_desc = ", ".join(
+            f"{asset_labels.get(asset, asset)} {share * 100:.0f}%" for asset, share in allocation.items()
+        )
 
         goal_name, _, _ = self._parse_goal(investment_goal)
         goal_text = goal_name or i18n.t("recommendation.goal_default")
@@ -495,7 +485,7 @@ Requirements:
         """返回机器可用的风险键以及同一次评估的本地化结果。"""
         metrics = self.analyze_transactions(transactions)
         # 将metrics作为user_profile传递给LLM风险评估
-        risk_key = self.conduct_risk_assessment(responses, user_profile=metrics)
+        risk_key = self.conduct_risk_assessment(responses, user_profile=metrics, locale=locale)
         risk_name = I18n(locale).t(f"recommendation.risk_name.{risk_key}")
         recs = self.generate_recommendations(
             transactions,
