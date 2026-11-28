@@ -158,6 +158,8 @@
     "pdf_render_fail_suggestion": "Re-export it as a standard PDF or image set, then upload again."
   },
   "bill_upload": {
+    "retry_save": "Retry save",
+    "save_failed": "Could not save the transactions. Keep the files selected and retry.",
     "title": "📤 Bill Upload & OCR",
     "subtitle": "Drop bill images, PDFs, or CSV files here for automatic OCR and structuring.",
     "uploader_help": "PNG, JPG, JPEG, PDF, CSV up to {size}MB each; upload up to 10 files at once.",

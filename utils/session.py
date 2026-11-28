@@ -31,6 +31,9 @@ DEFAULT_STATE: Dict[str, Any] = {
     **PERSISTED_DEFAULTS,
     "ocr_raw_text": "",
     "ocr_results": [],
+    "parsed_uploads": {},
+    "posted_upload_ids": set(),
+    "import_summary_context": None,
     "user_profile": None,
     "anomaly_flags": [],
     "anomaly_history": [],
@@ -85,12 +88,7 @@ def init_session_state() -> None:
     """Ensure every expected key exists in `st.session_state`."""
     for key, default_value in DEFAULT_STATE.items():
         if key not in st.session_state:
-            if isinstance(default_value, list):
-                st.session_state[key] = list(default_value)
-            elif isinstance(default_value, dict):
-                st.session_state[key] = dict(default_value)
-            else:
-                st.session_state[key] = default_value
+            st.session_state[key] = deepcopy(default_value)
 
     if "i18n" not in st.session_state:
         st.session_state["i18n"] = I18n(st.session_state.get("locale", "en_US"))
@@ -121,12 +119,13 @@ def _serialize_transaction_entry(entry: Transaction | dict) -> Dict[str, Any]:
     return data
 
 
-def _persist_state(key: str, value: Any) -> None:
+def _persist_state(key: str, value: Any) -> bool:
     """Persist a session value to storage while swallowing I/O errors."""
     try:
-        save_to_storage(key, value)
+        return save_to_storage(key, value)
     except Exception as exc:  # pragma: no cover - defensive
         logger.warning("Failed to persist %s: %s", key, exc)
+        return False
 
 
 def _invalidate_chat_cache() -> None:
@@ -156,6 +155,17 @@ def set_transactions(transactions: Iterable[Transaction | dict]) -> None:
     st.session_state["transactions"] = serialized
     _persist_state("transactions", serialized)
     _invalidate_chat_cache()
+
+
+def append_import_transactions(transactions: Iterable[Transaction]) -> bool:
+    """磁盘保存成功后再更新活动账本，写入失败可直接重试。"""
+    serialized = [_serialize_transaction_entry(txn) for txn in get_transactions()]
+    serialized.extend(_serialize_transaction_entry(txn) for txn in transactions)
+    if not _persist_state("transactions", serialized):
+        return False
+    st.session_state["transactions"] = serialized
+    _invalidate_chat_cache()
+    return True
 
 
 def get_trusted_merchants() -> List[str]:

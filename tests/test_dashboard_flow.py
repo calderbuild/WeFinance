@@ -16,15 +16,27 @@ def test_csv_upload_reaches_insights_and_chat_without_model_key(monkeypatch):
         assert not app.exception
         assert not app.error
 
-    def upload_csv(*args, **kwargs):
+    selection = ["first-selection"]
+
+    def csv_file(upload_id):
         file = io.BytesIO(b"date,merchant,category,amount\n2025-01-02,Cafe,Dining,12.50\n")
         file.name = "sample.csv"
-        return [file]
+        file.file_id = upload_id
+        return file
 
     # AppTest 尚不能输入上传文件；从控件返回值起走真实页面流程。
     with monkeypatch.context() as upload:
-        upload.setattr(st, "file_uploader", upload_csv)
+        upload.setattr(st, "file_uploader", lambda *a, **kw: [csv_file(key) for key in selection])
         open_page("bill_upload")
+        app.run()
+        assert len(app.session_state["transactions"]) == 1
+        # 相同内容的新上传仍然入账，已有文件不被重复追加。
+        selection.append("second-selection")
+        app.run()
+        assert len(app.session_state["transactions"]) == 2
+        selection.pop(0)
+        app.run()
+        assert len(app.session_state["transactions"]) == 2
     assert app.session_state["transactions"][0]["merchant"] == "Cafe"
     assert "$" in app.session_state["analysis_summary"][0]["detail"]
     open_page("spending_insights")
@@ -34,3 +46,46 @@ def test_csv_upload_reaches_insights_and_chat_without_model_key(monkeypatch):
     assert not app.exception and not app.error
     assert app.session_state["chat_history"][-1]["role"] == "assistant"
     assert "Dining" in app.session_state["chat_history"][-1]["content"]
+
+
+def test_partial_ocr_and_failed_save_retry_only_unfinished_work(monkeypatch, _isolated_storage):
+    from collections import Counter
+
+    from models.entities import OCRParseResult, Transaction
+    from services.ocr_service import OCRService
+    from utils.error_handling import UserFacingError
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    calls = Counter()
+
+    def uploads(*args, **kwargs):
+        files = []
+        for name in ("a.png", "b.pdf", "c.png"):
+            file = io.BytesIO(b"fixture")
+            file.name = file.file_id = name
+            files.append(file)
+        return files
+
+    def recognize(_self, files):
+        name = files[0].name
+        calls[name] += 1
+        if name == "b.pdf" and calls[name] == 1:
+            raise UserFacingError("Temporary OCR failure")
+        txn = Transaction(id=name, date="2025-01-01", merchant=name, category="Food", amount=1)
+        return [OCRParseResult(filename=name, text=name, transactions=[txn])]
+
+    monkeypatch.setattr(st, "file_uploader", uploads)
+    monkeypatch.setattr(OCRService, "__init__", lambda self: None)
+    monkeypatch.setattr(OCRService, "process_files", recognize)
+    app = AppTest.from_file("app.py", default_timeout=30).run()
+    assert not app.exception
+    assert [txn["id"] for txn in _isolated_storage.load("transactions")] == ["a.png", "c.png"]
+    with monkeypatch.context() as failing:
+        failing.setattr(_isolated_storage, "save", lambda *args: False)
+        app.run()
+        assert app.button(key="retry_import_save")
+        assert len(app.session_state["transactions"]) == 2
+    app.button(key="retry_import_save").click().run()
+    assert not app.exception and not app.error
+    assert [txn["id"] for txn in _isolated_storage.load("transactions")] == ["a.png", "c.png", "b.pdf"]
+    assert calls == {"a.png": 1, "b.pdf": 2, "c.png": 1}

@@ -158,6 +158,8 @@
     "pdf_render_fail_suggestion": "可尝试重新导出为标准PDF或转成图片后再次上传。"
   },
   "bill_upload": {
+    "retry_save": "重新保存",
+    "save_failed": "交易保存失败，请保留已选文件并重试。",
     "title": "📤 账单上传与OCR识别",
     "subtitle": "将账单图片、PDF或CSV拖入此处，系统会自动完成OCR识别与结构化处理。",
     "uploader_help": "支持PNG、JPG、JPEG、PDF、CSV；单文件不超过 {size}MB，可一次上传至多10个文件。",

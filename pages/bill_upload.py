@@ -15,6 +15,7 @@ from modules.bill_import import parse_manual_input, parse_structured_file
 from services.ocr_service import MAX_FILE_SIZE_BYTES, MAX_FILE_SIZE_MB, OCRService
 from utils.error_handling import UserFacingError
 from utils.session import (
+    append_import_transactions,
     get_i18n,
     get_transactions,
     set_analysis_summary,
@@ -49,6 +50,7 @@ def _render_manual_entry(i18n) -> None:
     def _finalize_manual_transactions(transactions: List[Transaction]) -> None:
         """Persist manual transactions and surface insights."""
         set_transactions(transactions)
+        st.session_state.pop("import_summary_context", None)
         st.session_state["ocr_raw_text"] = ""
         st.session_state["ocr_results"] = []
         st.session_state["uploaded_files_count"] = 0
@@ -234,6 +236,51 @@ def _render_analysis(
         st.info(i18n.t("bill_upload.no_text"))
 
 
+def _render_ocr_failure(err: UserFacingError, i18n) -> None:
+    st.error(f"❌ {err.message}")
+    if err.suggestion:
+        st.info(f"💡 {err.suggestion}")
+    st.markdown("---")
+    st.markdown(f"**{i18n.t('bill_upload.fallback_option')}**")
+
+    # 3-option guidance for upload failure
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        st.markdown(f"### {i18n.t('bill_upload.fallback_option_1_title')}")
+        st.caption(i18n.t("bill_upload.fallback_option_1_desc"))
+        if st.button(
+            i18n.t("bill_upload.fallback_option_1_title"),
+            key="fallback_reupload",
+            **responsive_width_kwargs(st.button),
+        ):
+            # Clear state and force re-render uploader
+            st.session_state["show_manual_entry"] = False
+            st.session_state.pop("uploaded_files_count", None)
+            st.rerun()
+
+    with col2:
+        st.markdown(f"### {i18n.t('bill_upload.fallback_option_2_title')}")
+        st.caption(i18n.t("bill_upload.fallback_option_2_desc"))
+        if st.button(
+            i18n.t("bill_upload.fallback_option_2_title"),
+            key="fallback_manual",
+            type="primary",
+            **responsive_width_kwargs(st.button),
+        ):
+            st.session_state["show_manual_entry"] = True
+            st.rerun()
+
+    with col3:
+        st.markdown(f"### {i18n.t('bill_upload.fallback_option_3_title')}")
+        st.caption(i18n.t("bill_upload.fallback_option_3_desc"))
+        st.caption(i18n.t("bill_upload.upload_excel_csv_hint"))
+
+    if st.session_state.get("show_manual_entry"):
+        st.markdown("---")
+        _render_manual_entry(i18n)
+
+
 def render() -> None:
     """Render the bill upload workflow."""
     i18n = get_i18n()
@@ -252,16 +299,26 @@ def render() -> None:
     )
 
     if not uploaded_files:
+        st.session_state.pop("parsed_uploads", None)
+        st.session_state.pop("posted_upload_ids", None)
+        st.session_state.pop("import_summary_context", None)
         st.info(i18n.t("bill_upload.empty"))
         return
 
     manual_mode = bool(st.session_state.get("show_manual_entry", False))
-    structured_results: list[OCRParseResult] = []
-    ocr_ready_files: list = []
-    results: list[OCRParseResult | dict] = []
-    total_transactions_detected = 0
+    # file_id 标识一次上传操作；同一文件再次主动上传会有新 ID。
+    previous = st.session_state.get("parsed_uploads", {})
+    selected: dict[str, list[OCRParseResult]] = {
+        f.file_id: previous[f.file_id] for f in uploaded_files if f.file_id in previous
+    }
+    committed = st.session_state.get("posted_upload_ids", set()).intersection(selected)
+    st.session_state["posted_upload_ids"] = committed
+    structured_count = 0
+    ocr_ready_files = []
 
     for uploaded_file in uploaded_files:
+        if uploaded_file.file_id in selected:
+            continue
         filename = getattr(
             uploaded_file,
             "name",
@@ -304,8 +361,8 @@ def render() -> None:
                 manual_mode = True
                 st.session_state["show_manual_entry"] = True
             else:
-                structured_results.append(result)
-                total_transactions_detected += len(result.transactions)
+                selected[uploaded_file.file_id] = [result]
+                structured_count += 1
                 st.success(
                     i18n.t(
                         "bill_upload.csv_import_success",
@@ -318,9 +375,7 @@ def render() -> None:
         uploaded_file.seek(0)
         ocr_ready_files.append(uploaded_file)
 
-    results.extend(structured_results)
-
-    if not ocr_ready_files and not structured_results:
+    if not ocr_ready_files and not selected:
         st.warning(i18n.t("bill_upload.warning_no_txn"))
         manual_mode = True
         st.session_state["show_manual_entry"] = True
@@ -328,6 +383,7 @@ def render() -> None:
             _render_manual_entry(i18n)
         return
 
+    ocr_error = None
     try:
         if ocr_ready_files:
             ocr_service = OCRService()
@@ -352,10 +408,9 @@ def render() -> None:
                     )
                     try:
                         file_results = ocr_service.process_files([uploaded_file])
-                        results.extend(file_results)
+                        selected[uploaded_file.file_id] = file_results
                         if file_results and file_results[0].transactions:
                             txn_list = file_results[0].transactions
-                            total_transactions_detected += len(txn_list)
                             st.success(
                                 i18n.t(
                                     "bill_upload.recognized_count",
@@ -383,8 +438,9 @@ def render() -> None:
                             st.warning(i18n.t("bill_upload.no_transactions_in_file"))
                             manual_mode = True
                             st.session_state["show_manual_entry"] = True
-                    except UserFacingError:
-                        raise
+                    except UserFacingError as err:
+                        ocr_error = err
+                        st.warning(i18n.t("bill_upload.file_process_error", filename=filename, error=err.message))
                     except Exception as exc:  # pylint: disable=broad-except
                         st.error(
                             i18n.t(
@@ -395,105 +451,59 @@ def render() -> None:
                         )
                         manual_mode = True
                         st.session_state["show_manual_entry"] = True
-                processed_total = len(structured_results) + total_files
+                processed_total = structured_count + total_files
                 status.update(
                     label=i18n.t(
                         "bill_upload.all_files_processed",
                         total=processed_total,
-                        transactions=total_transactions_detected,
+                        transactions=sum(len(r.transactions) for batch in selected.values() for r in batch),
                     ),
                     state="complete",
                     expanded=False,
                 )
     except UserFacingError as err:
-        st.error(f"❌ {err.message}")
-        if err.suggestion:
-            st.info(f"💡 {err.suggestion}")
-        st.markdown("---")
-        st.markdown(f"**{i18n.t('bill_upload.fallback_option')}**")
+        ocr_error = err
+    except ValueError as err:
+        ocr_error = UserFacingError(str(err))
 
-        # 3-option guidance for upload failure
-        col1, col2, col3 = st.columns(3)
-
-        with col1:
-            st.markdown(f"### {i18n.t('bill_upload.fallback_option_1_title')}")
-            st.caption(i18n.t("bill_upload.fallback_option_1_desc"))
-            if st.button(
-                i18n.t("bill_upload.fallback_option_1_title"),
-                key="fallback_reupload",
-                **responsive_width_kwargs(st.button),
-            ):
-                # Clear state and force re-render uploader
-                st.session_state["show_manual_entry"] = False
-                st.session_state.pop("uploaded_files_count", None)
-                st.rerun()
-
-        with col2:
-            st.markdown(f"### {i18n.t('bill_upload.fallback_option_2_title')}")
-            st.caption(i18n.t("bill_upload.fallback_option_2_desc"))
-            if st.button(
-                i18n.t("bill_upload.fallback_option_2_title"),
-                key="fallback_manual",
-                type="primary",
-                **responsive_width_kwargs(st.button),
-            ):
-                st.session_state["show_manual_entry"] = True
-                st.rerun()
-
-        with col3:
-            st.markdown(f"### {i18n.t('bill_upload.fallback_option_3_title')}")
-            st.caption(i18n.t("bill_upload.fallback_option_3_desc"))
-            st.caption(i18n.t("bill_upload.upload_excel_csv_hint"))
-
-        if st.session_state.get("show_manual_entry"):
-            st.markdown("---")
-            _render_manual_entry(i18n)
-        return
-
-    if total_transactions_detected:
-        st.success(i18n.t("bill_upload.ocr_success", count=total_transactions_detected))
-
-    if not results:
-        st.warning(i18n.t("bill_upload.warning_no_txn"))
-        manual_mode = True
-        st.session_state["show_manual_entry"] = True
-
-    transactions: list[Transaction] = []
-    raw_texts: list[str] = []
-    serialized_results: list[dict] = []
-
-    for result in results:
-        if isinstance(result, OCRParseResult):
-            serialized_results.append(result.model_dump())
-            raw_texts.append(result.text)
-            transactions.extend(result.transactions)
-        elif isinstance(result, dict):
-            serialized_results.append(result)
-            raw_texts.append(result.get("text", ""))
-            items = result.get("transactions", [])
-            for item in items:
-                if isinstance(item, Transaction):
-                    transactions.append(item)
-                elif isinstance(item, dict):
-                    transactions.append(Transaction(**item))
-
+    parsed = {key: batch for key, batch in selected.items() if any(r.transactions for r in batch)}
+    st.session_state["parsed_uploads"] = parsed
+    results = [result for batch in selected.values() for result in batch]
+    transactions = [txn for result in results for txn in result.transactions]
     if transactions:
-        # 追加到现有交易列表，而不是覆盖
-        existing_transactions = get_transactions()
-        all_transactions = list(existing_transactions) + list(transactions)
-        set_transactions(all_transactions)
-        st.session_state["ocr_raw_text"] = "\n\n".join(raw_texts)
+        st.success(i18n.t("bill_upload.ocr_success", count=len(transactions)))
+        new_transactions = [
+            txn for upload_id, batch in selected.items() if upload_id not in committed
+            for result in batch for txn in result.transactions
+        ]
+        if new_transactions and not append_import_transactions(new_transactions):
+            st.error(i18n.t("bill_upload.save_failed"))
+            st.button(i18n.t("bill_upload.retry_save"), key="retry_import_save")
+            return
+        st.session_state["posted_upload_ids"] = set(parsed)
+        serialized_results = [result.model_dump() for result in results]
+        st.session_state["ocr_raw_text"] = "\n\n".join(result.text for result in results)
         st.session_state["ocr_results"] = serialized_results
-        st.session_state["uploaded_files_count"] = len(serialized_results)
-        insights = _save_import_insights(transactions, i18n.locale)
+        st.session_state["uploaded_files_count"] = len(results)
+        context = (tuple(parsed), i18n.locale)
+        if not new_transactions and st.session_state.get("import_summary_context") == context:
+            insights = [SpendingInsight(**item) for item in st.session_state["analysis_summary"]]
+        else:
+            insights = _save_import_insights(transactions, i18n.locale)
+            st.session_state["import_summary_context"] = context
         st.success(i18n.t("bill_upload.success", count=len(transactions)))
-        st.session_state["show_manual_entry"] = False
+        if ocr_error is None:
+            st.session_state["show_manual_entry"] = False
         _render_analysis(transactions, insights, serialized_results, i18n)
-    else:
+    elif ocr_error is None:
+        if not results:
+            st.warning(i18n.t("bill_upload.warning_no_txn"))
         manual_mode = True
         st.session_state["show_manual_entry"] = True
 
-    if manual_mode:
+    if ocr_error:
+        _render_ocr_failure(ocr_error, i18n)
+    elif manual_mode:
         _render_manual_entry(i18n)
 
 
