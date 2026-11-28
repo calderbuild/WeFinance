@@ -45,3 +45,9 @@ jobs:
 
       - name: App bundle checks
         run: node anna_app/check_budget.mjs
+
+      - name: Check bundled tool protocols with the local host fixtures
+        run: |
+          python anna_app/executas/wefinance-ocr/test_local.py
+          python anna_app/executas/wefinance-chat/test_local.py
+          python anna_app/executas/wefinance-recommend/test_local.py
