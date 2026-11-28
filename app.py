@@ -9,7 +9,6 @@ from typing import Callable
 
 import streamlit as st
 
-from modules.analysis import compute_anomaly_report
 from pages import (
     advisor_chat,
     bill_upload,
@@ -206,23 +205,11 @@ def _render_home() -> None:
 
                 if cols[0].button(i18n.t("common.btn_confirm"), key=confirm_key):
                     session_utils.record_anomaly_feedback(anomaly, "confirmed")
-                    remaining = [
-                        item
-                        for item in session_utils.get_active_anomalies()
-                        if item.get("transaction_id") != anomaly["transaction_id"]
-                    ]
-                    session_utils.update_anomaly_state(active=remaining)
                     st.toast(i18n.t("common.toast_confirmed"))
                     st.rerun()
 
                 if cols[1].button(i18n.t("common.btn_mark_fraud"), key=fraud_key):
                     session_utils.record_anomaly_feedback(anomaly, "fraud")
-                    remaining = [
-                        item
-                        for item in session_utils.get_active_anomalies()
-                        if item.get("transaction_id") != anomaly["transaction_id"]
-                    ]
-                    session_utils.update_anomaly_state(active=remaining)
                     st.toast(i18n.t("common.toast_fraud"))
                     st.rerun()
         st.divider()
@@ -377,40 +364,10 @@ PAGES: dict[str, Callable[[], None]] = {
 }
 
 
-def _refresh_anomaly_state() -> None:
-    """Recompute anomaly detection results only when transaction data changes."""
-    i18n = get_i18n()
-    transactions = session_utils.get_transactions()
-    if not transactions:
-        session_utils.update_anomaly_state(
-            active=[],
-            message=i18n.t("app.no_transaction_data"),
-        )
-        return
-
-    # Performance optimization: Only recompute if data or locale changed
-    current_hash = hash(
-        (i18n.locale, tuple((t.id, t.amount, t.date) for t in transactions))
-    )
-    last_hash = st.session_state.get("anomaly_last_hash")
-
-    if current_hash == last_hash:
-        # Data unchanged, skip expensive computation
-        return
-
-    report = compute_anomaly_report(
-        transactions,
-        whitelist_merchants=session_utils.get_trusted_merchants(),
-        locale=i18n.locale,
-    )
-    session_utils.sync_anomaly_state(report)
-    st.session_state["anomaly_last_hash"] = current_hash
-
-
 def main() -> None:
     """Application bootstrap."""
     init_session_state()
-    _refresh_anomaly_state()
+    session_utils.refresh_anomaly_report()
     i18n = get_i18n()
 
     with st.sidebar:

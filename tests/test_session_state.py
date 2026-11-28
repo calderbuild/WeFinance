@@ -19,6 +19,7 @@ from utils.session import (
     init_session_state,
     load_saved_session,
     record_anomaly_feedback,
+    refresh_anomaly_report,
     remove_trusted_merchant,
     reset_session_state,
     restore_data_from_storage,
@@ -182,3 +183,30 @@ def test_saved_session_restores_legacy_values_only_once(_isolated_storage):
     _isolated_storage.save("monthly_budget", 500)
     restore_data_from_storage()
     assert get_monthly_budget() == 900.0
+
+
+def test_anomaly_cache_follows_whitelist_and_merchant_changes():
+    entries = [
+        dict(id=str(i), date="2025-01-01", category="Food", amount=1, merchant="Cafe")
+        for i in range(11)
+    ]
+    entries[-1].update(amount=100, merchant="Outlier")
+    set_transactions(entries)
+    assert refresh_anomaly_report()["items"][0]["merchant"] == "Outlier"
+    add_trusted_merchant("Outlier")
+    assert refresh_anomaly_report()["items"] == []
+    entries[-1]["merchant"] = "Changed"
+    set_transactions(entries)
+    assert refresh_anomaly_report()["items"][0]["merchant"] == "Changed"
+    reset_session_state(["anomaly_flags"])
+    refresh_anomaly_report()
+    record_anomaly_feedback(get_active_anomalies()[0], "fraud")
+    refresh_anomaly_report()
+    assert get_active_anomalies() == []
+    set_transactions([])
+    refresh_anomaly_report()
+    assert not get_active_anomalies()
+    remove_trusted_merchant("Outlier")
+    set_transactions(entries)
+    assert refresh_anomaly_report()["items"][0]["merchant"] == "Changed"
+    assert not get_active_anomalies()

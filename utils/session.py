@@ -12,6 +12,7 @@ from typing import Any, Dict, Iterable, List
 import streamlit as st
 
 from models.entities import Transaction
+from modules.analysis import compute_anomaly_report
 from utils.i18n import I18n
 from utils.storage import load_from_storage, save_to_storage
 
@@ -35,6 +36,7 @@ DEFAULT_STATE: Dict[str, Any] = {
     "anomaly_history": [],
     "trusted_merchants": [],
     "anomaly_message": "",
+    "anomaly_report_cache": None,
     "locale": "en_US",
     "chat_cache": {},
     "chat_cache_version": 0,
@@ -230,6 +232,9 @@ def record_anomaly_feedback(anomaly: Dict[str, Any], status: str) -> None:
     ]
     existing.append(record)
     update_anomaly_state(history=existing)
+    if status in {"confirmed", "fraud"}:
+        active = [item for item in get_active_anomalies() if item.get("transaction_id") != anomaly_id]
+        update_anomaly_state(active=active)
 
 
 def sync_anomaly_state(report: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -251,6 +256,32 @@ def sync_anomaly_state(report: Dict[str, Any]) -> List[Dict[str, Any]]:
         active.append(anomaly)
     update_anomaly_state(active=active, message=report.get("message"))
     return active
+
+
+def refresh_anomaly_report() -> dict:
+    """同一会话的首页与洞察共用报告，缓存涵盖检测输入和展示字段。"""
+    transactions = get_transactions()
+    i18n = get_i18n()
+    whitelist = tuple(sorted(get_trusted_merchants()))
+    key = (
+        i18n.locale,
+        whitelist,
+        tuple((t.id, t.date, t.amount, t.category, t.merchant) for t in transactions),
+    )
+    cached = st.session_state.get("anomaly_report_cache")
+    if cached and cached[0] == key:
+        report = cached[1]
+    else:
+        report = compute_anomaly_report(
+            transactions, whitelist_merchants=whitelist, locale=i18n.locale
+        )
+        st.session_state["anomaly_report_cache"] = (key, report)
+
+    # 用户反馈可独立于检测输入变化，每次按当前历史重建活动列表。
+    sync_anomaly_state(report)
+    message = report.get("message") if transactions else "app.no_transaction_data"
+    st.session_state["anomaly_message"] = i18n.t(message) if message else ""
+    return report
 
 
 def get_i18n() -> I18n:

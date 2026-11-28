@@ -12,7 +12,6 @@ from models.entities import SpendingInsight, Transaction
 from modules.analysis import (
     calculate_category_totals,
     calculate_spending_trend,
-    compute_anomaly_report,
     generate_insights,
 )
 from utils import session as session_utils
@@ -25,8 +24,6 @@ from utils.ui_components import (
 @st.cache_data(show_spinner=False)
 def _prepare_dashboard_data(
     transactions_dump: Tuple[Tuple[Tuple[str, object], ...], ...],
-    whitelist: Tuple[str, ...],
-    base_threshold: float,
     locale: str,
 ) -> dict:
     """Pre-compute analytics outputs for the dashboard."""
@@ -35,19 +32,12 @@ def _prepare_dashboard_data(
     category_totals = calculate_category_totals(transactions)
     trend_daily = calculate_spending_trend(transactions, frequency="D")
     trend_monthly = calculate_spending_trend(transactions, frequency="M")
-    anomaly_report = compute_anomaly_report(
-        transactions,
-        base_threshold=base_threshold,
-        whitelist_merchants=whitelist,
-        locale=locale,
-    )
     insights = generate_insights(transactions, locale=locale)
 
     return {
         "category_totals": category_totals,
         "trend_daily": trend_daily,
         "trend_monthly": trend_monthly,
-        "anomaly_report": anomaly_report,
         "insights": [ins.model_dump() for ins in insights],
     }
 
@@ -86,23 +76,11 @@ def _render_active_anomalies(
 
             if cols[0].button(i18n.t("common.btn_confirm"), key=confirm_key):
                 session_utils.record_anomaly_feedback(anomaly, "confirmed")
-                remaining = [
-                    item
-                    for item in session_utils.get_active_anomalies()
-                    if item.get("transaction_id") != anomaly["transaction_id"]
-                ]
-                session_utils.update_anomaly_state(active=remaining)
                 st.toast(i18n.t("common.toast_confirmed"))
                 st.rerun()
 
             if cols[1].button(i18n.t("common.btn_mark_fraud"), key=fraud_key):
                 session_utils.record_anomaly_feedback(anomaly, "fraud")
-                remaining = [
-                    item
-                    for item in session_utils.get_active_anomalies()
-                    if item.get("transaction_id") != anomaly["transaction_id"]
-                ]
-                session_utils.update_anomaly_state(active=remaining)
                 st.toast(i18n.t("common.toast_fraud"))
                 st.rerun()
 
@@ -171,19 +149,16 @@ def render() -> None:
         tuple(sorted(tx.model_dump().items(), key=lambda item: item[0]))
         for tx in transactions
     )
-    whitelist_tuple = tuple(sorted(trusted_merchants))
-    results = _prepare_dashboard_data(
-        serialized, whitelist_tuple, base_threshold=2.5, locale=i18n.locale
-    )
+    results = _prepare_dashboard_data(serialized, locale=i18n.locale)
 
     totals = results["category_totals"]
     trend_daily: pd.DataFrame = results["trend_daily"]
     trend_monthly: pd.DataFrame = results["trend_monthly"]
-    anomaly_report = results["anomaly_report"]
+    anomaly_report = session_utils.refresh_anomaly_report()
     insights_payload = results["insights"]
     insights = [SpendingInsight(**ins) for ins in insights_payload]
 
-    active_anomalies = session_utils.sync_anomaly_state(anomaly_report)
+    active_anomalies = session_utils.get_active_anomalies()
 
     anomaly_message = anomaly_report.get("message")
     if anomaly_message:
