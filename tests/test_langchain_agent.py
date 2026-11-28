@@ -129,6 +129,7 @@ def test_init_requires_api_key(monkeypatch):
 
 def test_chat_manager_supplies_prior_turns_to_langchain_prompt(monkeypatch):
     from langchain_core.language_models.llms import LLM
+
     from modules.chat_manager import ChatManager
 
     prompts = []
