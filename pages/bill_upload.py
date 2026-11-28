@@ -296,6 +296,7 @@ def render() -> None:
         i18n.t("bill_upload.uploader_help", size=MAX_FILE_SIZE_MB),
         type=["png", "jpg", "jpeg", "pdf", "csv", "xlsx", "xls"],
         accept_multiple_files=True,
+        key="bill_import_files",
     )
 
     if not uploaded_files:

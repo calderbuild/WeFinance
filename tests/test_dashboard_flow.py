@@ -16,6 +16,9 @@ def test_csv_upload_reaches_insights_and_chat_without_model_key(monkeypatch):
         assert not app.exception
         assert not app.error
 
+    # 新控件有独立身份，旧版页面留在浏览器中的选择不会自动再次入账。
+    uploader = app.get("file_uploader")[0]
+    assert uploader.proto.id.endswith("-bill_import_files")
     selection = ["first-selection"]
 
     def csv_file(upload_id):
