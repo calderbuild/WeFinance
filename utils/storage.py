@@ -6,11 +6,13 @@ import json
 import logging
 import os
 from pathlib import Path
+from threading import RLock
 from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
 STORAGE_PREFIX = "wefinance_"
+_STORAGE_LOCK = RLock()
 
 
 def _resolve_storage_file() -> Path:
@@ -62,51 +64,54 @@ class FileStorageBackend(StorageBackend):
         self.storage_file.parent.mkdir(parents=True, exist_ok=True)
 
     def _load_all(self) -> Dict[str, Any]:
-        """Load the entire storage payload."""
-        if not self.storage_file.exists():
-            return {}
         try:
-            with self.storage_file.open("r", encoding="utf-8") as handle:
-                raw = handle.read()
-            if not raw.strip():
-                # Empty file is a normal "nothing persisted yet" state (e.g. the
-                # writability probe in _resolve_storage_file touches an empty
-                # file before anything is ever saved), not a corruption.
-                return {}
-            return json.loads(raw)
-        except Exception as exc:  # pragma: no cover - defensive
-            logger.warning("Failed to load storage file: %s", exc)
+            raw = self.storage_file.read_text(encoding="utf-8")
+        except FileNotFoundError:
             return {}
+        if not raw.strip():
+            return {}
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("Expected a JSON object")
+        return data
 
-    def _save_all(self, data: Dict[str, Any]) -> bool:
-        """Persist the entire payload atomically."""
-        try:
-            with self.storage_file.open("w", encoding="utf-8") as handle:
-                json.dump(data, handle, ensure_ascii=False, indent=2)
-            return True
-        except Exception as exc:  # pragma: no cover - defensive
-            logger.error("Failed to save storage file: %s", exc)
-            return False
+    def _save_all(self, data: Dict[str, Any]) -> None:
+        # 完整序列化后才打开原路径，保留已有文件的权限和链接语义。
+        payload = json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8")
+        self.storage_file.write_bytes(payload)
 
     def save(self, key: str, value: Any) -> bool:
-        """Persist a single namespaced key."""
-        data = self._load_all()
-        data[f"{STORAGE_PREFIX}{key}"] = value
-        return self._save_all(data)
+        try:
+            with _STORAGE_LOCK:
+                data = self._load_all()
+                data[f"{STORAGE_PREFIX}{key}"] = value
+                self._save_all(data)
+            return True
+        except Exception as exc:
+            logger.error("Failed to save storage field %s (%s)", key, type(exc).__name__)
+            return False
+
+    def load_fields(self, defaults: Dict[str, Any]) -> Dict[str, Any]:
+        # 一次读取提供同一版本的导出和恢复快照。
+        try:
+            with _STORAGE_LOCK:
+                data = self._load_all()
+        except Exception as exc:
+            logger.warning("Failed to read storage (%s)", type(exc).__name__)
+            data = {}
+        return {key: data.get(f"{STORAGE_PREFIX}{key}", value) for key, value in defaults.items()}
 
     def load(self, key: str, default: Any = None) -> Optional[Any]:
-        """Load a value by key."""
-        data = self._load_all()
-        return data.get(f"{STORAGE_PREFIX}{key}", default)
+        return self.load_fields({key: default})[key]
 
     def clear(self) -> bool:
-        """Delete the storage file."""
         try:
-            if self.storage_file.exists():
-                self.storage_file.unlink()
+            with _STORAGE_LOCK:
+                if self.storage_file.exists():
+                    self.storage_file.unlink()
             return True
-        except Exception as exc:  # pragma: no cover - defensive
-            logger.error("Failed to clear storage: %s", exc)
+        except Exception as exc:
+            logger.error("Failed to clear storage (%s)", type(exc).__name__)
             return False
 
 
@@ -126,6 +131,10 @@ def save_to_storage(key: str, value: Any) -> bool:
     except Exception as exc:  # pragma: no cover - defensive
         logger.warning("Failed to save %s to storage: %s", key, exc)
         return False
+
+
+def load_storage_fields(defaults: Dict[str, Any]) -> Dict[str, Any]:
+    return _storage.load_fields(defaults)
 
 
 def load_from_storage(key: str, default: Any = None) -> Optional[Any]:

@@ -14,7 +14,7 @@ import streamlit as st
 from models.entities import Transaction
 from modules.analysis import compute_anomaly_report
 from utils.i18n import I18n
-from utils.storage import load_from_storage, save_to_storage
+from utils.storage import load_storage_fields, save_to_storage
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ DEFAULT_STATE: Dict[str, Any] = {
 
 def load_saved_session() -> dict:
     """导出和恢复共用同一份持久字段清单，保留旧文件的缺省值。"""
-    return {key: load_from_storage(key, deepcopy(value)) for key, value in PERSISTED_DEFAULTS.items()}
+    return load_storage_fields(deepcopy(PERSISTED_DEFAULTS))
 
 
 def restore_data_from_storage() -> None:
