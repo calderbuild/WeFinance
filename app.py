@@ -9,7 +9,6 @@ from typing import Callable
 
 import streamlit as st
 
-from models.entities import Transaction
 from modules.analysis import compute_anomaly_report
 from pages import (
     advisor_chat,
@@ -29,53 +28,13 @@ from utils.design_system import (
 from utils.session import (
     get_i18n,
     init_session_state,
+    restore_data_from_storage,
     switch_locale,
 )
-from utils.storage import clear_all_storage, load_from_storage
+from utils.storage import clear_all_storage
 from utils.ui_components import responsive_width_kwargs
 
 logger = logging.getLogger(__name__)
-
-
-def restore_data_from_storage() -> None:
-    """Hydrate Streamlit session state from persisted storage."""
-    if st.session_state.get("data_restored", False):
-        return
-
-    try:
-        transactions_payload = load_from_storage("transactions", []) or []
-        if transactions_payload:
-            transactions: list[Transaction] = []
-            for entry in transactions_payload:
-                if isinstance(entry, Transaction):
-                    transactions.append(entry)
-                elif isinstance(entry, dict):
-                    transactions.append(Transaction(**entry))
-            st.session_state["transactions"] = [
-                txn.model_dump(mode="json") for txn in transactions
-            ]
-            logger.info("Restored %d transactions from storage", len(transactions))
-
-        budget = load_from_storage("monthly_budget", 5000.0)
-        if budget is not None:
-            st.session_state["monthly_budget"] = float(budget)
-
-        chat_history = load_from_storage("chat_history", []) or []
-        st.session_state["chat_history"] = list(chat_history)
-
-        analysis_summary = load_from_storage("analysis_summary", None)
-        if analysis_summary:
-            st.session_state["analysis_summary"] = analysis_summary
-
-        product_recommendations = load_from_storage("product_recommendations", None)
-        if product_recommendations:
-            st.session_state["product_recommendations"] = product_recommendations
-
-        st.session_state["data_restored"] = True
-        logger.info("Data restoration completed")
-    except Exception as exc:  # pragma: no cover - defensive
-        logger.error("Failed to restore data from storage: %s", exc)
-        st.session_state["data_restored"] = True
 
 
 restore_data_from_storage()
@@ -616,13 +575,7 @@ def main() -> None:
                 **responsive_width_kwargs(st.button),
             ):
                 export_data = {
-                    "transactions": load_from_storage("transactions", []),
-                    "monthly_budget": load_from_storage("monthly_budget", 5000.0),
-                    "chat_history": load_from_storage("chat_history", []),
-                    "analysis_summary": load_from_storage("analysis_summary", []),
-                    "product_recommendations": load_from_storage(
-                        "product_recommendations", []
-                    ),
+                    **session_utils.load_saved_session(),
                     "export_time": datetime.now().isoformat(),
                 }
                 json_data = json.dumps(export_data, ensure_ascii=False, indent=2)

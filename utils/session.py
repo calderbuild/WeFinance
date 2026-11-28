@@ -13,19 +13,24 @@ import streamlit as st
 
 from models.entities import Transaction
 from utils.i18n import I18n
-from utils.storage import save_to_storage
+from utils.storage import load_from_storage, save_to_storage
 
 logger = logging.getLogger(__name__)
 
 
-DEFAULT_STATE: Dict[str, Any] = {
+PERSISTED_DEFAULTS: Dict[str, Any] = {
     "transactions": [],
+    "monthly_budget": 5000.0,
+    "chat_history": [],
+    "analysis_summary": [],
+    "product_recommendations": [],
+}
+
+DEFAULT_STATE: Dict[str, Any] = {
+    **PERSISTED_DEFAULTS,
     "ocr_raw_text": "",
     "ocr_results": [],
-    "analysis_summary": [],
-    "chat_history": [],
     "user_profile": None,
-    "product_recommendations": [],
     "anomaly_flags": [],
     "anomaly_history": [],
     "trusted_merchants": [],
@@ -33,10 +38,45 @@ DEFAULT_STATE: Dict[str, Any] = {
     "locale": "en_US",
     "chat_cache": {},
     "chat_cache_version": 0,
-    "monthly_budget": 5000.0,
     "data_restored": False,
     "selected_page": "home",  # 确保默认从首页开始
 }
+
+
+def load_saved_session() -> dict:
+    """导出和恢复共用同一份持久字段清单，保留旧文件的缺省值。"""
+    return {key: load_from_storage(key, deepcopy(value)) for key, value in PERSISTED_DEFAULTS.items()}
+
+
+def restore_data_from_storage() -> None:
+    """Hydrate Streamlit session state from persisted storage."""
+    if st.session_state.get("data_restored", False):
+        return
+
+    try:
+        saved = load_saved_session()
+        if saved["transactions"]:
+            transactions = [
+                _normalize_transaction(entry).model_dump(mode="json")
+                for entry in saved["transactions"]
+                if isinstance(entry, (Transaction, dict))
+            ]
+            st.session_state["transactions"] = transactions
+            logger.info("Restored %d transactions from storage", len(transactions))
+
+        if saved["monthly_budget"] is not None:
+            st.session_state["monthly_budget"] = float(saved["monthly_budget"])
+        st.session_state["chat_history"] = list(saved["chat_history"] or [])
+        for key in ("analysis_summary", "product_recommendations"):
+            if saved[key]:
+                st.session_state[key] = saved[key]
+
+        st.session_state["data_restored"] = True
+        logger.info("Data restoration completed")
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.error("Failed to restore data from storage: %s", exc)
+        st.session_state["data_restored"] = True
+
 
 
 def init_session_state() -> None:
@@ -241,7 +281,7 @@ def switch_locale(locale: str) -> None:
 
 def get_monthly_budget() -> float:
     """Return the globally configured monthly budget."""
-    return float(st.session_state.get("monthly_budget", 5000.0))
+    return float(st.session_state.get("monthly_budget", PERSISTED_DEFAULTS["monthly_budget"]))
 
 
 def set_monthly_budget(amount: float) -> None:
