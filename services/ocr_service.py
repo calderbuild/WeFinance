@@ -37,6 +37,13 @@ def _t(key: str, fallback: str, **kwargs) -> str:
             return fallback
 
 
+def _transaction_text(transactions: Iterable[Transaction]) -> str:
+    return "\n".join(
+        f"{txn.date} | {txn.merchant} | {txn.category} | ¥{txn.amount}"
+        for txn in transactions
+    )
+
+
 def _looks_like_pdf(filename: str, mime_type: str | None) -> bool:
     """判断文件是否为PDF，避免误把CSV交给OCR。"""
 
@@ -132,20 +139,9 @@ class OCRService:
             # 使用Vision LLM提取交易
             transactions = self._vision_ocr.extract_transactions_from_image(image_bytes)
 
-            # 生成简单的文本表示用于日志
-            lines = []
-            for txn in transactions:
-                lines.append(
-                    f"{txn.date} | {txn.merchant} | {txn.category} | ¥{txn.amount}"
-                )
-
-            return (
-                "\n".join(lines)
-                if lines
-                else _t(
-                    "bill_upload.vision_structured_placeholder",
-                    "Vision OCR returned structured transactions directly.",
-                )
+            return _transaction_text(transactions) or _t(
+                "bill_upload.vision_structured_placeholder",
+                "Vision OCR returned structured transactions directly.",
             )
 
         except UserFacingError:
@@ -221,15 +217,9 @@ class OCRService:
                         raw_bytes
                     )
 
-                # 生成简单的OCR文本用于显示
-                raw_text = "\n".join(
-                    f"{txn.date} | {txn.merchant} | {txn.category} | ¥{txn.amount}"
-                    for txn in transactions
-                )
-
                 outcomes.append(
                     OCRParseResult(
-                        filename=filename, text=raw_text, transactions=transactions
+                        filename=filename, text=_transaction_text(transactions), transactions=transactions
                     )
                 )
                 logger.info(f"文件 {filename} 识别到 {len(transactions)} 条交易记录")
