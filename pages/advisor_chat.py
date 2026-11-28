@@ -108,8 +108,7 @@ def render() -> None:
     if not user_prompt:
         return
 
-    history.append({"role": "user", "content": user_prompt})
-    history = set_chat_history(history)
+    history = set_chat_history([*history, {"role": "user", "content": user_prompt}])
     with st.chat_message("user"):
         st.write(user_prompt)
 
@@ -119,6 +118,7 @@ def render() -> None:
         transactions,
         current_budget,
         locale,
+        history=chat_manager.get_context(),
     )
     if cache_key in cache:
         cached_reply = cache[cache_key]
@@ -150,11 +150,11 @@ def render() -> None:
             # 显示最终结果
             response_placeholder.markdown(full_response)
 
-        # 缓存完整回复
-        cache[cache_key] = full_response
-        if len(cache) > 20:
-            first_key = next(iter(cache))
-            cache.pop(first_key, None)
+            # 缓存完整回复
+            cache[cache_key] = full_response
+            if len(cache) > 20:
+                first_key = next(iter(cache))
+                cache.pop(first_key, None)
 
     history.append({"role": "assistant", "content": full_response})
     set_chat_history(history)

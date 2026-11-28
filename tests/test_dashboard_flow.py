@@ -89,3 +89,28 @@ def test_partial_ocr_and_failed_save_retry_only_unfinished_work(monkeypatch, _is
     assert not app.exception and not app.error
     assert [txn["id"] for txn in _isolated_storage.load("transactions")] == ["a.png", "c.png", "b.pdf"]
     assert calls == {"a.png": 1, "b.pdf": 2, "c.png": 1}
+
+
+def test_chat_uses_prior_turns_and_only_caches_completed_streams(monkeypatch):
+    from modules.chat_manager import ChatManager
+
+    contexts = []
+
+    def stream(manager, prompt, stream):
+        contexts.append(list(manager.get_context()))
+        yield str(len(contexts))
+        if len(contexts) == 1:
+            raise RuntimeError("interrupted")
+
+    monkeypatch.setattr(ChatManager, "generate_response", stream)
+    app = AppTest.from_file("app.py", default_timeout=30).run()
+    app.session_state["selected_page"] = "advisor_chat"
+    app.run()
+    for index in range(3):
+        app.chat_input[0].set_value("Tell me more").run()
+        assert not app.exception
+        assert [m["content"] for m in contexts[index]] == [
+            item for n in range(1, index + 1) for item in ("Tell me more", str(n))
+        ]
+        assert len(app.session_state["chat_cache"]) == index
+    assert len(app.session_state["chat_history"]) == 6

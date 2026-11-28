@@ -125,3 +125,29 @@ def test_init_requires_api_key(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     with pytest.raises(RuntimeError):
         LangChainFinanceAgent([], api_key=None, base_url=None)
+
+
+def test_chat_manager_supplies_prior_turns_to_langchain_prompt(monkeypatch):
+    from langchain_core.language_models.llms import LLM
+    from modules.chat_manager import ChatManager
+
+    prompts = []
+
+    class RecordingModel(LLM):
+        @property
+        def _llm_type(self):
+            return "recording"
+
+        def _call(self, prompt, stop=None, run_manager=None, **kwargs):
+            prompts.append(prompt)
+            return "AI: completed reply"
+
+    model = RecordingModel()
+    monkeypatch.setattr("services.langchain_agent.ChatOpenAI", lambda **kwargs: model)
+    history = [{"role": "user", "content": "Earlier question"},
+               {"role": "assistant", "content": "Earlier answer"}]
+    manager = ChatManager(history=history, locale="en_US", api_key="test")
+    assert list(manager.generate_response("A follow-up question", stream=True)) == ["completed reply"]
+    assert len(prompts) == 1
+    for text in ("Earlier question", "Earlier answer", "A follow-up question"):
+        assert prompts[0].count(text) == 1

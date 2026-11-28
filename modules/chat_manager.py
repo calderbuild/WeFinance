@@ -280,6 +280,9 @@ class ChatManager:
                     return content
 
             except (OpenAIError, RuntimeError) as exc:
+                if stream and full_response:
+                    # 已向页面交付内容，重放请求会重复已显示的文字。
+                    raise
                 errors.append(str(exc))
                 logger.warning("LLM调用失败（第%s次）: %s", attempt + 1, exc)
                 time_wait = 0.5 * (attempt + 1)
@@ -336,5 +339,6 @@ class ChatManager:
                 api_key=self.api_key,
                 base_url=self.base_url,
                 locale=self.locale,
+                history=self.get_context(),
             )
         return self._lc_agent

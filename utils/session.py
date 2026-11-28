@@ -366,8 +366,10 @@ def build_chat_cache_key(
     transactions: Iterable[Transaction | dict],
     budget: float,
     locale: str,
+    *,
+    history: List[dict] | None = None,
 ) -> str:
-    """基于提示词+账本+预算生成缓存键，避免跨数据复用。"""
+    """包含调用方提供的对话上下文，旧的四参数调用保持原键。"""
 
     entries = [_serialize_transaction_entry(txn) for txn in transactions]
     entries.sort(key=lambda item: item.get("id", ""))
@@ -377,5 +379,8 @@ def build_chat_cache_key(
         "locale": locale,
         "transactions": entries,
     }
+    if history is not None:
+        payload["history"] = history
+        payload["month"] = date.today().strftime("%Y-%m")
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()

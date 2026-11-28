@@ -3,6 +3,7 @@ short-circuit, and the Phase-4 streaming-fallback regression."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -152,3 +153,20 @@ def test_clear_transaction_context_accepts_none(sample_transactions):
     manager = ChatManager(transactions=sample_transactions)
     manager.update_transactions(None)
     assert manager.transactions == []
+
+
+def test_stream_failure_after_first_chunk_is_not_replayed(chat_manager):
+    def interrupted():
+        yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="prefix"))])
+        raise OpenAIError("stream interrupted")
+
+    with patch.object(chat_manager, "_ensure_client") as client, patch("time.sleep") as sleep:
+        create = client.return_value.chat.completions.create
+        create.side_effect = lambda **kwargs: interrupted()
+        reply = chat_manager.generate_response("Explain my portfolio", stream=True)
+        assert next(reply) == "prefix"
+        with pytest.raises(OpenAIError, match="interrupted"):
+            next(reply)
+        create.assert_called_once()
+        sleep.assert_not_called()
+    assert chat_manager.history == []

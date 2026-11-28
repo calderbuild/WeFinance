@@ -33,6 +33,7 @@ class LangChainFinanceAgent:
         api_key: str | None = None,
         base_url: str | None = None,
         locale: str = "en_US",
+        history: Iterable[dict] = (),
     ) -> None:
         self.transactions = normalize_transactions(transactions)
         self.monthly_budget = monthly_budget
@@ -47,7 +48,7 @@ class LangChainFinanceAgent:
                 "OPENAI_API_KEY is not configured; LangChain agent unavailable."
             )
 
-        self._setup_agent()
+        self._setup_agent(history)
 
     def _tool_query_budget(self, _: str) -> str:
         spent = current_month_spent(self.transactions)
@@ -82,7 +83,7 @@ class LangChainFinanceAgent:
             return f"No spending records found for category '{category}'."
         return f"Estimated spending for '{category}' is {self.currency_symbol}{amount:.2f}."
 
-    def _setup_agent(self) -> None:
+    def _setup_agent(self, history: Iterable[dict]) -> None:
         llm = ChatOpenAI(
             model=self.model,
             temperature=0.3,
@@ -92,6 +93,11 @@ class LangChainFinanceAgent:
         memory = ConversationBufferMemory(
             memory_key="chat_history", return_messages=True
         )
+        for message in history:
+            if message.get("role") == "user":
+                memory.chat_memory.add_user_message(message["content"])
+            elif message.get("role") == "assistant":
+                memory.chat_memory.add_ai_message(message["content"])
         tools = [
             Tool(
                 name="query_budget",
