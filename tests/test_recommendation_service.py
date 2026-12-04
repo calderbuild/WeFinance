@@ -17,6 +17,7 @@ import pytest
 
 from models.entities import Transaction
 from services.recommendation_service import RecommendationService
+from utils.i18n import I18n
 
 
 @pytest.fixture
@@ -201,3 +202,88 @@ def test_parse_llm_json_raises_on_unparseable_content():
 
     with pytest.raises(json.JSONDecodeError):
         RecommendationService._parse_llm_json("not json at all, sorry")
+
+
+def test_guidance_uses_requested_locale_on_fallback(service):
+    for locale in ("zh_CN", "en_US"):
+        i18n = I18n(locale)
+        assert service.generate_guidance_text(locale, 100, 500, 50) == (
+            i18n.t("recommendation.guidance_fallback_risk"),
+            i18n.t("recommendation.guidance_fallback_goal"),
+        )
+
+
+def test_plan_carries_risk_key_independently_of_display_language(service, sample_transactions):
+    for locale in ("zh_CN", "en_US"):
+        plan = service.build_plan(sample_transactions, {"q": 8}, "", locale=locale)
+        assert plan["risk_profile"] == "aggressive"
+        assert plan["risk_level"] == I18n(locale).t("recommendation.risk_name.aggressive")
+
+
+def test_new_assessment_does_not_reuse_previous_allocation(service, monkeypatch):
+    monkeypatch.setattr(service, "_conduct_risk_assessment_llm", lambda *_: ("balanced", {"custom": 1}, []))
+    assert service.conduct_risk_assessment({}, {"monthly_average": 1}) == "balanced"
+    assert service.generate_allocation("balanced") == {"custom": 1}
+    assert service.generate_allocation("aggressive") == service.ALLOCATION_RULES["aggressive"]
+    assert service.conduct_risk_assessment({"q": 6}) == "balanced"
+    assert service.generate_allocation("balanced") == service.ALLOCATION_RULES["balanced"]
+
+
+def test_assessment_uses_profile_from_real_transactions(service, monkeypatch):
+    from unittest.mock import MagicMock
+
+    client = MagicMock()
+    response = MagicMock()
+    response.choices[0].message.content = '{"risk_profile":"balanced","allocation":{"Bond Funds":1},"reasoning":[]}'
+    client.chat.completions.create.return_value = response
+    monkeypatch.setattr(service, "_ensure_client", lambda: client)
+    txns = [_txn("a", 0, "Food", 1234)]
+    plan = service.build_plan(txns, {"q": 6}, "", locale="en_US")
+    prompt = client.chat.completions.create.call_args.kwargs["messages"][-1]["content"]
+    assert "Bond Funds 100%" in plan["recommendations"][0].summary
+    assert "recommendation.assets." not in plan["recommendations"][0].summary
+    assert "Monthly spending: $1234.00" in prompt
+    assert "Investable amount: $123.40" in prompt
+    assert plan["risk_profile"] == "balanced"
+
+
+def test_model_questionnaire_counts_generator_and_rejects_incomplete_response(service, monkeypatch):
+    import json
+    from unittest.mock import MagicMock
+
+    client = MagicMock()
+    monkeypatch.setattr(service, "_ensure_client", lambda: client)
+    create = client.chat.completions.create
+    questions = [{"id": str(i), "question": f"Question {i}",
+                  "options": [{"label": str(n), "score": n} for n in (1, 2, 3)]} for i in range(3)]
+    create.return_value.choices[0].message.content = json.dumps({"questions": questions})
+    txn = _txn("1", 0, "Food", 10)
+    assert service.generate_personalized_questions(iter([txn]), 100, "en_US") == questions
+    assert "Total transactions: 1 records" in create.call_args.kwargs["messages"][-1]["content"]
+    for invalid in (
+        [questions[0]] * 3,
+        [*questions[:2], {**questions[2], "options": [{}, {}, {}]}],
+        [*questions[:2], {**questions[2], "options": [{"label": "Same", "score": 1}] * 3}],
+    ):
+        create.return_value.choices[0].message.content = json.dumps({"questions": invalid})
+        assert service.generate_personalized_questions([txn], 100, "en_US") is None
+    create.return_value.choices[0].message.content = '{"questions": []}'
+    assert service.generate_personalized_questions([txn], 100, "en_US") is None
+
+
+@pytest.mark.parametrize("locale", ["en_US", "zh_CN", "unknown"])
+def test_detailed_report_handles_net_zero_ledger(service, monkeypatch, locale):
+    from unittest.mock import MagicMock
+
+    client = MagicMock()
+    monkeypatch.setattr(service, "_ensure_client", lambda: client)
+    create = client.chat.completions.create
+    create.return_value.choices[0].message.content = "  report  "
+    txns = [_txn("sale", 1, "Food", 10), _txn("refund", 0, "Food", -10)]
+    result = service.generate_detailed_report(txns, {}, "", "balanced",
+                                              service.analyze_transactions(txns), locale)
+    assert result == "report"
+    assert create.call_args.kwargs["model"] == service.report_model
+    prompt = create.call_args.kwargs["messages"][-1]["content"]
+    assert I18n("en_US" if locale == "en_US" else "zh_CN").t("recommendation.risk_name.balanced") in prompt
+    assert "Food" in prompt

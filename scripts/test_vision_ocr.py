@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 from typing import Dict, Iterable, List, Sequence
@@ -21,6 +20,7 @@ from services.vision_ocr_service import (
 from utils.error_handling import (
     UserFacingError,  # noqa: E402  pylint: disable=wrong-import-position
 )
+from utils.model_config import VISION_MODEL, ModelConfig
 
 ASSETS_DIR = ROOT_DIR / "assets" / "sample_bills"
 SUPPORTED_SUFFIXES = {".png", ".jpg", ".jpeg"}
@@ -123,7 +123,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--model",
-        default=os.getenv("OPENAI_MODEL", "gpt-4o"),
+        default=ModelConfig.from_env(VISION_MODEL).model,
         help="使用的视觉模型名称，默认读取 OPENAI_MODEL",
     )
     parser.add_argument(

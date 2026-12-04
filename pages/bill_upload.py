@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-import csv
-import hashlib
-import io
-import json
 from datetime import date
 from pathlib import Path
 from typing import Iterable, List
@@ -13,11 +9,13 @@ from typing import Iterable, List
 import pandas as pd
 import streamlit as st
 
-from models.entities import OCRParseResult, Transaction
+from models.entities import OCRParseResult, SpendingInsight, Transaction
 from modules.analysis import generate_insights
-from services.ocr_service import MAX_FILE_SIZE_BYTES, OCRService
+from modules.bill_import import parse_manual_input, parse_structured_file
+from services.ocr_service import MAX_FILE_SIZE_BYTES, MAX_FILE_SIZE_MB, OCRService
 from utils.error_handling import UserFacingError
 from utils.session import (
+    append_import_transactions,
     get_i18n,
     get_transactions,
     set_analysis_summary,
@@ -30,7 +28,6 @@ from utils.ui_components import (
 )
 
 STRUCTURED_FILE_EXTENSIONS = {".csv", ".xlsx", ".xls"}
-MAX_FILE_SIZE_MB = MAX_FILE_SIZE_BYTES // (1024 * 1024)
 
 
 def _is_structured_file(filename: str) -> bool:
@@ -40,217 +37,11 @@ def _is_structured_file(filename: str) -> bool:
     return suffix in STRUCTURED_FILE_EXTENSIONS
 
 
-def _excel_cell_str(value, default: str = "") -> str:
-    """Stringify an Excel cell, treating blank cells (NaN) as empty.
-
-    pandas reads a blank Excel cell back as float('nan'), and str(nan)
-    is the truthy string "nan" -- without this guard, blank merchant/
-    category/currency cells silently become literal "nan" values.
-    """
-    if pd.isna(value):
-        return default
-    text = str(value).strip()
-    return text or default
-
-
-def _parse_excel_file(file_bytes: bytes, i18n=None) -> List[Transaction]:
-    """Parse Excel file (.xlsx/.xls) into Transaction objects with smart column mapping."""
-    i18n = i18n or get_i18n()
-
-    # Column name mapping: Excel column → Transaction field
-    COLUMN_MAPPINGS = {
-        # Date fields
-        "date": "date",
-        "posting_date": "date",
-        "transaction_date": "date",
-        "clear_date": "date",
-        "document_create_date": "date",
-        # Merchant fields
-        "merchant": "merchant",
-        "name_customer": "merchant",
-        "customer_name": "merchant",
-        "vendor": "merchant",
-        "supplier": "merchant",
-        # Category field (less common, often needs manual input)
-        "category": "category",
-        "type": "category",
-        "transaction_type": "category",
-        # Amount fields
-        "amount": "amount",
-        "total_open_amount": "amount",
-        "total_amount": "amount",
-        "transaction_amount": "amount",
-        "value": "amount",
-        # Currency fields
-        "currency": "currency",
-        "invoice_currency": "currency",
-        "transaction_currency": "currency",
-    }
-
-    try:
-        file_hash = hashlib.sha256(file_bytes).hexdigest()
-        # Read Excel file using pandas
-        df = pd.read_excel(io.BytesIO(file_bytes))
-
-        if df.empty:
-            raise ValueError(i18n.t("bill_upload.manual_error_no_rows"))
-
-        # Map column names (case-insensitive)
-        column_map = {}
-        mapped_targets = set()  # Track which target fields are already mapped
-
-        for col in df.columns:
-            col_lower = str(col).strip().lower()
-            if col_lower in COLUMN_MAPPINGS:
-                target_field = COLUMN_MAPPINGS[col_lower]
-                # Only map if this target field hasn't been mapped yet
-                if target_field not in mapped_targets:
-                    column_map[col] = target_field
-                    mapped_targets.add(target_field)
-
-        # Check if we have minimum required fields
-        mapped_fields = set(column_map.values())
-        if "date" not in mapped_fields:
-            raise ValueError(i18n.t("bill_upload.excel_missing_date_column"))
-        if "merchant" not in mapped_fields:
-            raise ValueError(i18n.t("bill_upload.excel_missing_merchant_column"))
-        if "amount" not in mapped_fields:
-            raise ValueError(i18n.t("bill_upload.excel_missing_amount_column"))
-
-        # Rename columns according to mapping
-        df_renamed = df.rename(columns=column_map)
-
-        transactions: List[Transaction] = []
-        for idx, row in enumerate(df_renamed.to_dict("records"), start=1):
-            # Skip rows with empty date
-            if pd.isna(row.get("date")) or not str(row.get("date", "")).strip():
-                continue
-
-            # Parse date field
-            date_val = row.get("date")
-            if isinstance(date_val, pd.Timestamp):
-                date_str = date_val.strftime("%Y-%m-%d")
-            elif hasattr(date_val, "isoformat"):
-                date_str = date_val.isoformat()
-            else:
-                date_str = str(date_val).strip()
-
-            # Skip if merchant is missing
-            merchant = _excel_cell_str(row.get("merchant"))
-            if not merchant:
-                continue
-
-            # Category is optional, use default if missing
-            category = _excel_cell_str(row.get("category"), default="其他")
-
-            try:
-                amount = float(row.get("amount", 0))
-            except (TypeError, ValueError):
-                continue
-
-            # Skip zero, negative, or blank (NaN) amounts
-            if not amount > 0:
-                continue
-
-            currency = _excel_cell_str(row.get("currency"), default="CNY")
-            txn_id = generate_transaction_id(
-                merchant=merchant,
-                date_value=date_str,
-                amount=amount,
-                currency=currency,
-                source_hash=file_hash,
-                sequence=idx,
-            )
-
-            transactions.append(
-                Transaction(
-                    id=_excel_cell_str(row.get("id")) or txn_id,
-                    date=date_str,
-                    merchant=merchant,
-                    category=category,
-                    amount=amount,
-                    currency=currency,
-                    payment_method=_excel_cell_str(row.get("payment_method")) or None,
-                )
-            )
-
-        if not transactions:
-            raise ValueError(i18n.t("bill_upload.excel_no_valid_transactions"))
-
-        return transactions
-
-    except Exception as exc:
-        raise ValueError(
-            i18n.t("bill_upload.excel_parse_failed", error=str(exc))
-        ) from exc
-
-
-def _parse_manual_input(raw_text: str, i18n=None) -> List[Transaction]:
-    """Parse manual JSON/CSV input into Transaction objects."""
-    i18n = i18n or get_i18n()
-    raw_text = (raw_text or "").strip()
-    if not raw_text:
-        return []
-
-    # Try JSON list first.
-    if raw_text.startswith("["):
-        data = json.loads(raw_text)
-        if not isinstance(data, list):
-            raise ValueError(i18n.t("bill_upload.manual_error_json_root"))
-
-        transactions: List[Transaction] = []
-        for idx, item in enumerate(data, start=1):
-            payload = dict(item)
-            merchant = str(payload.get("merchant", ""))
-            date_str = payload.get("date", "")
-            amount = float(payload.get("amount", 0))
-            currency = payload.get("currency", "CNY")
-            if not payload.get("id"):
-                payload["id"] = generate_transaction_id(
-                    merchant=merchant,
-                    date_value=date_str,
-                    amount=amount,
-                    currency=currency,
-                    source_hash="manual-json",
-                    sequence=idx,
-                )
-            transactions.append(Transaction(**payload))
-        return transactions
-
-    # Otherwise assume CSV.
-    csv_stream = io.StringIO(raw_text)
-    reader = csv.DictReader(csv_stream)
-    if not reader.fieldnames:
-        raise ValueError(i18n.t("bill_upload.manual_error_csv_header"))
-
-    transactions: List[Transaction] = []
-    for idx, row in enumerate(reader, start=1):
-        if not row:
-            continue
-        currency = row.get("currency", "CNY").strip() or "CNY"
-        txn_id = row.get("id", "").strip() or generate_transaction_id(
-            merchant=row.get("merchant", "").strip(),
-            date_value=row.get("date", "").strip(),
-            amount=float(row.get("amount", 0)),
-            currency=currency,
-            source_hash="manual-csv",
-            sequence=idx,
-        )
-
-        transactions.append(
-            Transaction(
-                id=txn_id,
-                date=row.get("date", "").strip(),
-                merchant=row.get("merchant", "").strip(),
-                category=row.get("category", "").strip(),
-                amount=float(row.get("amount", 0)),
-                currency=currency,
-                payment_method=row.get("payment_method") or None,
-            )
-        )
-    if not transactions:
-        raise ValueError(i18n.t("bill_upload.manual_error_no_rows"))
-    return transactions
+def _save_import_insights(transactions: List[Transaction], locale: str) -> list[SpendingInsight]:
+    """以当前界面语言生成本次导入的摘要并保存展示副本。"""
+    insights = generate_insights(transactions, locale=locale)
+    set_analysis_summary(insight.model_dump() for insight in insights)
+    return insights
 
 
 def _render_manual_entry(i18n) -> None:
@@ -259,13 +50,12 @@ def _render_manual_entry(i18n) -> None:
     def _finalize_manual_transactions(transactions: List[Transaction]) -> None:
         """Persist manual transactions and surface insights."""
         set_transactions(transactions)
+        st.session_state.pop("import_summary_context", None)
         st.session_state["ocr_raw_text"] = ""
         st.session_state["ocr_results"] = []
         st.session_state["uploaded_files_count"] = 0
 
-        insights = generate_insights(transactions)
-        insight_payload = [ins.model_dump() for ins in insights]
-        set_analysis_summary(insight_payload)
+        insights = _save_import_insights(transactions, i18n.locale)
 
         st.success(i18n.t("bill_upload.manual_success", count=len(transactions)))
         st.session_state.setdefault("manual_entries", [])
@@ -296,7 +86,7 @@ def _render_manual_entry(i18n) -> None:
             i18n.t("bill_upload.manual_json_button"), key="manual_json_submit"
         ):
             try:
-                transactions = _parse_manual_input(manual_input, i18n)
+                transactions = parse_manual_input(manual_input, i18n)
             except Exception as exc:  # pylint: disable=broad-except
                 st.error(i18n.t("bill_upload.manual_invalid") + f" ({exc})")
             else:
@@ -312,7 +102,7 @@ def _render_manual_entry(i18n) -> None:
         if csv_file is not None:
             try:
                 text = csv_file.read().decode("utf-8")
-                transactions = _parse_manual_input(text, i18n)
+                transactions = parse_manual_input(text, i18n)
             except Exception as exc:  # pylint: disable=broad-except
                 st.error(i18n.t("bill_upload.manual_csv_error", error=exc))
             else:
@@ -446,6 +236,51 @@ def _render_analysis(
         st.info(i18n.t("bill_upload.no_text"))
 
 
+def _render_ocr_failure(err: UserFacingError, i18n) -> None:
+    st.error(f"❌ {err.message}")
+    if err.suggestion:
+        st.info(f"💡 {err.suggestion}")
+    st.markdown("---")
+    st.markdown(f"**{i18n.t('bill_upload.fallback_option')}**")
+
+    # 3-option guidance for upload failure
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+        st.markdown(f"### {i18n.t('bill_upload.fallback_option_1_title')}")
+        st.caption(i18n.t("bill_upload.fallback_option_1_desc"))
+        if st.button(
+            i18n.t("bill_upload.fallback_option_1_title"),
+            key="fallback_reupload",
+            **responsive_width_kwargs(st.button),
+        ):
+            # Clear state and force re-render uploader
+            st.session_state["show_manual_entry"] = False
+            st.session_state.pop("uploaded_files_count", None)
+            st.rerun()
+
+    with col2:
+        st.markdown(f"### {i18n.t('bill_upload.fallback_option_2_title')}")
+        st.caption(i18n.t("bill_upload.fallback_option_2_desc"))
+        if st.button(
+            i18n.t("bill_upload.fallback_option_2_title"),
+            key="fallback_manual",
+            type="primary",
+            **responsive_width_kwargs(st.button),
+        ):
+            st.session_state["show_manual_entry"] = True
+            st.rerun()
+
+    with col3:
+        st.markdown(f"### {i18n.t('bill_upload.fallback_option_3_title')}")
+        st.caption(i18n.t("bill_upload.fallback_option_3_desc"))
+        st.caption(i18n.t("bill_upload.upload_excel_csv_hint"))
+
+    if st.session_state.get("show_manual_entry"):
+        st.markdown("---")
+        _render_manual_entry(i18n)
+
+
 def render() -> None:
     """Render the bill upload workflow."""
     i18n = get_i18n()
@@ -461,20 +296,30 @@ def render() -> None:
         i18n.t("bill_upload.uploader_help", size=MAX_FILE_SIZE_MB),
         type=["png", "jpg", "jpeg", "pdf", "csv", "xlsx", "xls"],
         accept_multiple_files=True,
+        key="bill_import_files",
     )
 
     if not uploaded_files:
+        st.session_state.pop("parsed_uploads", None)
+        st.session_state.pop("posted_upload_ids", None)
+        st.session_state.pop("import_summary_context", None)
         st.info(i18n.t("bill_upload.empty"))
         return
 
-    ocr_service = OCRService()
     manual_mode = bool(st.session_state.get("show_manual_entry", False))
-    structured_results: list[OCRParseResult] = []
-    ocr_ready_files: list = []
-    results: list[OCRParseResult | dict] = []
-    total_transactions_detected = 0
+    # file_id 标识一次上传操作；同一文件再次主动上传会有新 ID。
+    previous = st.session_state.get("parsed_uploads", {})
+    selected: dict[str, list[OCRParseResult]] = {
+        f.file_id: previous[f.file_id] for f in uploaded_files if f.file_id in previous
+    }
+    committed = st.session_state.get("posted_upload_ids", set()).intersection(selected)
+    st.session_state["posted_upload_ids"] = committed
+    structured_count = 0
+    ocr_ready_files = []
 
     for uploaded_file in uploaded_files:
+        if uploaded_file.file_id in selected:
+            continue
         filename = getattr(
             uploaded_file,
             "name",
@@ -505,48 +350,7 @@ def render() -> None:
                         )
                     )
 
-                # Try Excel first (handles misnamed .csv files that are actually Excel)
-                structured_transactions = None
-                file_text = ""
-                parse_error = None
-
-                try:
-                    # Try parsing as Excel
-                    structured_transactions = _parse_excel_file(file_bytes, i18n)
-                    file_text = f"Excel file: {filename}"
-                except Exception as excel_exc:
-                    # If Excel parsing fails, try CSV
-                    excel_error = str(excel_exc)
-                    try:
-                        csv_text = file_bytes.decode("utf-8")
-                        structured_transactions = _parse_manual_input(csv_text, i18n)
-                        file_text = csv_text
-                    except Exception:
-                        # Both failed, provide user-friendly error message
-                        if "缺少" in excel_error or "missing" in excel_error.lower():
-                            parse_error = i18n.t(
-                                "bill_upload.excel_missing_columns_detail",
-                                filename=filename,
-                            )
-                        elif (
-                            "解析失败" in excel_error or "parse" in excel_error.lower()
-                        ):
-                            parse_error = i18n.t(
-                                "bill_upload.excel_format_error_detail",
-                                filename=filename,
-                            )
-                        else:
-                            parse_error = i18n.t(
-                                "bill_upload.excel_generic_import_error",
-                                filename=filename,
-                                detail=excel_error[:80],
-                            )
-
-                if parse_error or not structured_transactions:
-                    raise ValueError(
-                        parse_error or i18n.t("bill_upload.manual_error_no_rows")
-                    )
-
+                result = parse_structured_file(filename, file_bytes, i18n)
             except Exception as exc:  # pylint: disable=broad-except
                 st.error(
                     i18n.t(
@@ -558,19 +362,13 @@ def render() -> None:
                 manual_mode = True
                 st.session_state["show_manual_entry"] = True
             else:
-                structured_results.append(
-                    OCRParseResult(
-                        filename=filename,
-                        text=file_text,
-                        transactions=structured_transactions,
-                    )
-                )
-                total_transactions_detected += len(structured_transactions)
+                selected[uploaded_file.file_id] = [result]
+                structured_count += 1
                 st.success(
                     i18n.t(
                         "bill_upload.csv_import_success",
                         filename=filename,
-                        count=len(structured_transactions),
+                        count=len(result.transactions),
                     )
                 )
             continue
@@ -578,9 +376,7 @@ def render() -> None:
         uploaded_file.seek(0)
         ocr_ready_files.append(uploaded_file)
 
-    results.extend(structured_results)
-
-    if not ocr_ready_files and not structured_results:
+    if not ocr_ready_files and not selected:
         st.warning(i18n.t("bill_upload.warning_no_txn"))
         manual_mode = True
         st.session_state["show_manual_entry"] = True
@@ -588,8 +384,10 @@ def render() -> None:
             _render_manual_entry(i18n)
         return
 
+    ocr_error = None
     try:
         if ocr_ready_files:
+            ocr_service = OCRService()
             total_files = len(ocr_ready_files)
             with st.status(
                 i18n.t("bill_upload.processing_status"), expanded=True
@@ -611,10 +409,9 @@ def render() -> None:
                     )
                     try:
                         file_results = ocr_service.process_files([uploaded_file])
-                        results.extend(file_results)
+                        selected[uploaded_file.file_id] = file_results
                         if file_results and file_results[0].transactions:
                             txn_list = file_results[0].transactions
-                            total_transactions_detected += len(txn_list)
                             st.success(
                                 i18n.t(
                                     "bill_upload.recognized_count",
@@ -642,8 +439,9 @@ def render() -> None:
                             st.warning(i18n.t("bill_upload.no_transactions_in_file"))
                             manual_mode = True
                             st.session_state["show_manual_entry"] = True
-                    except UserFacingError:
-                        raise
+                    except UserFacingError as err:
+                        ocr_error = err
+                        st.warning(i18n.t("bill_upload.file_process_error", filename=filename, error=err.message))
                     except Exception as exc:  # pylint: disable=broad-except
                         st.error(
                             i18n.t(
@@ -654,107 +452,59 @@ def render() -> None:
                         )
                         manual_mode = True
                         st.session_state["show_manual_entry"] = True
-                processed_total = len(structured_results) + total_files
+                processed_total = structured_count + total_files
                 status.update(
                     label=i18n.t(
                         "bill_upload.all_files_processed",
                         total=processed_total,
-                        transactions=total_transactions_detected,
+                        transactions=sum(len(r.transactions) for batch in selected.values() for r in batch),
                     ),
                     state="complete",
                     expanded=False,
                 )
     except UserFacingError as err:
-        st.error(f"❌ {err.message}")
-        if err.suggestion:
-            st.info(f"💡 {err.suggestion}")
-        st.markdown("---")
-        st.markdown(f"**{i18n.t('bill_upload.fallback_option')}**")
+        ocr_error = err
+    except ValueError as err:
+        ocr_error = UserFacingError(str(err))
 
-        # 3-option guidance for upload failure
-        col1, col2, col3 = st.columns(3)
-
-        with col1:
-            st.markdown(f"### {i18n.t('bill_upload.fallback_option_1_title')}")
-            st.caption(i18n.t("bill_upload.fallback_option_1_desc"))
-            if st.button(
-                i18n.t("bill_upload.fallback_option_1_title"),
-                key="fallback_reupload",
-                **responsive_width_kwargs(st.button),
-            ):
-                # Clear state and force re-render uploader
-                st.session_state["show_manual_entry"] = False
-                st.session_state.pop("uploaded_files_count", None)
-                st.rerun()
-
-        with col2:
-            st.markdown(f"### {i18n.t('bill_upload.fallback_option_2_title')}")
-            st.caption(i18n.t("bill_upload.fallback_option_2_desc"))
-            if st.button(
-                i18n.t("bill_upload.fallback_option_2_title"),
-                key="fallback_manual",
-                type="primary",
-                **responsive_width_kwargs(st.button),
-            ):
-                st.session_state["show_manual_entry"] = True
-                st.rerun()
-
-        with col3:
-            st.markdown(f"### {i18n.t('bill_upload.fallback_option_3_title')}")
-            st.caption(i18n.t("bill_upload.fallback_option_3_desc"))
-            st.caption(i18n.t("bill_upload.upload_excel_csv_hint"))
-
-        if st.session_state.get("show_manual_entry"):
-            st.markdown("---")
-            _render_manual_entry(i18n)
-        return
-
-    if total_transactions_detected:
-        st.success(i18n.t("bill_upload.ocr_success", count=total_transactions_detected))
-
-    if not results:
-        st.warning(i18n.t("bill_upload.warning_no_txn"))
-        manual_mode = True
-        st.session_state["show_manual_entry"] = True
-
-    transactions: list[Transaction] = []
-    raw_texts: list[str] = []
-    serialized_results: list[dict] = []
-
-    for result in results:
-        if isinstance(result, OCRParseResult):
-            serialized_results.append(result.model_dump())
-            raw_texts.append(result.text)
-            transactions.extend(result.transactions)
-        elif isinstance(result, dict):
-            serialized_results.append(result)
-            raw_texts.append(result.get("text", ""))
-            items = result.get("transactions", [])
-            for item in items:
-                if isinstance(item, Transaction):
-                    transactions.append(item)
-                elif isinstance(item, dict):
-                    transactions.append(Transaction(**item))
-
+    parsed = {key: batch for key, batch in selected.items() if any(r.transactions for r in batch)}
+    st.session_state["parsed_uploads"] = parsed
+    results = [result for batch in selected.values() for result in batch]
+    transactions = [txn for result in results for txn in result.transactions]
     if transactions:
-        # 追加到现有交易列表，而不是覆盖
-        existing_transactions = get_transactions()
-        all_transactions = list(existing_transactions) + list(transactions)
-        set_transactions(all_transactions)
-        st.session_state["ocr_raw_text"] = "\n\n".join(raw_texts)
+        st.success(i18n.t("bill_upload.ocr_success", count=len(transactions)))
+        new_transactions = [
+            txn for upload_id, batch in selected.items() if upload_id not in committed
+            for result in batch for txn in result.transactions
+        ]
+        if new_transactions and not append_import_transactions(new_transactions):
+            st.error(i18n.t("bill_upload.save_failed"))
+            st.button(i18n.t("bill_upload.retry_save"), key="retry_import_save")
+            return
+        st.session_state["posted_upload_ids"] = set(parsed)
+        serialized_results = [result.model_dump() for result in results]
+        st.session_state["ocr_raw_text"] = "\n\n".join(result.text for result in results)
         st.session_state["ocr_results"] = serialized_results
-        st.session_state["uploaded_files_count"] = len(serialized_results)
-        insights = generate_insights(transactions)
-        insight_payload = [ins.model_dump() for ins in insights]
-        set_analysis_summary(insight_payload)
+        st.session_state["uploaded_files_count"] = len(results)
+        context = (tuple(parsed), i18n.locale)
+        if not new_transactions and st.session_state.get("import_summary_context") == context:
+            insights = [SpendingInsight(**item) for item in st.session_state["analysis_summary"]]
+        else:
+            insights = _save_import_insights(transactions, i18n.locale)
+            st.session_state["import_summary_context"] = context
         st.success(i18n.t("bill_upload.success", count=len(transactions)))
-        st.session_state["show_manual_entry"] = False
+        if ocr_error is None:
+            st.session_state["show_manual_entry"] = False
         _render_analysis(transactions, insights, serialized_results, i18n)
-    else:
+    elif ocr_error is None:
+        if not results:
+            st.warning(i18n.t("bill_upload.warning_no_txn"))
         manual_mode = True
         st.session_state["show_manual_entry"] = True
 
-    if manual_mode:
+    if ocr_error:
+        _render_ocr_failure(ocr_error, i18n)
+    elif manual_mode:
         _render_manual_entry(i18n)
 
 

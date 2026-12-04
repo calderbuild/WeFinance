@@ -309,6 +309,7 @@ python scripts/test_vision_ocr.py --show-details --dump-json
 
 ### 技术指南
 
+- [现行模块职责、依赖关系与架构决策](./docs/architecture/README.md)
 - **[产品需求文档 (PRD v2.0)](./.claude/specs/wefinance-copilot/01-product-requirements.md)** - 功能规格说明
 - **[系统架构设计](./.claude/specs/wefinance-copilot/02-system-architecture.md)** - 详细架构
 - **[Sprint规划](./.claude/specs/wefinance-copilot/03-sprint-plan.md)** - 开发路线图

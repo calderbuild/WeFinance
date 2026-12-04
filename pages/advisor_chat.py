@@ -7,6 +7,7 @@ from typing import List
 import streamlit as st
 
 from modules.chat_manager import ChatManager
+from modules.ledger import calculate_category_totals
 from utils.session import (
     build_chat_cache_key,
     get_chat_history,
@@ -43,38 +44,21 @@ def render() -> None:
     # 智能示例问题（根据数据动态生成，可点击）
     if transactions_list:
         # 分析消费数据生成个性化示例问题
-        categories = {}
-        for txn in transactions_list:
-            cat = txn.category if hasattr(txn, "category") else "其他"
-            amount = txn.amount if hasattr(txn, "amount") else 0
-            categories[cat] = categories.get(cat, 0) + amount
-
-        top_category_raw = (
-            max(categories.items(), key=lambda x: x[1])[0] if categories else "餐饮"
-        )
+        categories = calculate_category_totals(transactions_list)
+        top_category_raw = max(categories, key=categories.get)
         # OCR always extracts categories in Chinese; translate for display only
         # so English-locale questions don't have a raw Chinese word embedded.
         top_category = i18n.translate_category(top_category_raw)
-        total_spent = sum(
-            txn.amount if hasattr(txn, "amount") else 0 for txn in transactions_list
-        )
+        total_spent = sum(txn.amount for txn in transactions_list)
         remaining = current_budget - total_spent
 
         # 根据实际数据生成4个示例问题
-        if i18n.locale == "zh_CN":
-            sample_questions = [
-                f"我这个月{top_category}花了多少？",
-                f"还剩{remaining:.0f}元预算，怎么合理安排？",
-                f"我的{top_category}消费算高吗？如何优化？",
-                "给我一个适合我的理财建议",
-            ]
-        else:
-            sample_questions = [
-                f"How much have I spent on {top_category} this month?",
-                f"I have {i18n.currency_symbol}{remaining:.0f} left in my budget -- how should I plan it?",
-                f"Is my {top_category} spending too high? How can I cut it down?",
-                "Give me a financial recommendation suited to me",
-            ]
+        sample_questions = [
+            i18n.t("chat.sample_category_spent", category=top_category),
+            i18n.t("chat.sample_budget_left", remaining=remaining, currency=i18n.currency_symbol),
+            i18n.t("chat.sample_category_advice", category=top_category),
+            i18n.t("chat.sample_personal_advice"),
+        ]
     else:
         # 无数据时显示通用问题
         sample_questions = [
@@ -101,11 +85,10 @@ def render() -> None:
     locale = st.session_state.get("locale", "en_US")
     chat_manager = ChatManager(
         history=history,
-        transactions=transactions,
+        transactions=transactions_list,
         monthly_budget=current_budget,
         locale=locale,
     )
-    chat_manager.update_transactions(transactions)
     chat_manager.set_monthly_budget(current_budget)
 
     if history:
@@ -125,8 +108,7 @@ def render() -> None:
     if not user_prompt:
         return
 
-    history.append({"role": "user", "content": user_prompt})
-    history = set_chat_history(history)
+    history = set_chat_history([*history, {"role": "user", "content": user_prompt}])
     with st.chat_message("user"):
         st.write(user_prompt)
 
@@ -136,6 +118,7 @@ def render() -> None:
         transactions,
         current_budget,
         locale,
+        history=chat_manager.get_context(),
     )
     if cache_key in cache:
         cached_reply = cache[cache_key]
@@ -167,11 +150,11 @@ def render() -> None:
             # 显示最终结果
             response_placeholder.markdown(full_response)
 
-        # 缓存完整回复
-        cache[cache_key] = full_response
-        if len(cache) > 20:
-            first_key = next(iter(cache))
-            cache.pop(first_key, None)
+            # 缓存完整回复
+            cache[cache_key] = full_response
+            if len(cache) > 20:
+                first_key = next(iter(cache))
+                cache.pop(first_key, None)
 
     history.append({"role": "assistant", "content": full_response})
     set_chat_history(history)

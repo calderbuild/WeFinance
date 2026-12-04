@@ -9,8 +9,6 @@ from typing import Callable
 
 import streamlit as st
 
-from models.entities import Transaction
-from modules.analysis import compute_anomaly_report
 from pages import (
     advisor_chat,
     bill_upload,
@@ -29,53 +27,13 @@ from utils.design_system import (
 from utils.session import (
     get_i18n,
     init_session_state,
+    restore_data_from_storage,
     switch_locale,
 )
-from utils.storage import clear_all_storage, load_from_storage
+from utils.storage import clear_all_storage
 from utils.ui_components import responsive_width_kwargs
 
 logger = logging.getLogger(__name__)
-
-
-def restore_data_from_storage() -> None:
-    """Hydrate Streamlit session state from persisted storage."""
-    if st.session_state.get("data_restored", False):
-        return
-
-    try:
-        transactions_payload = load_from_storage("transactions", []) or []
-        if transactions_payload:
-            transactions: list[Transaction] = []
-            for entry in transactions_payload:
-                if isinstance(entry, Transaction):
-                    transactions.append(entry)
-                elif isinstance(entry, dict):
-                    transactions.append(Transaction(**entry))
-            st.session_state["transactions"] = [
-                txn.model_dump(mode="json") for txn in transactions
-            ]
-            logger.info("Restored %d transactions from storage", len(transactions))
-
-        budget = load_from_storage("monthly_budget", 5000.0)
-        if budget is not None:
-            st.session_state["monthly_budget"] = float(budget)
-
-        chat_history = load_from_storage("chat_history", []) or []
-        st.session_state["chat_history"] = list(chat_history)
-
-        analysis_summary = load_from_storage("analysis_summary", None)
-        if analysis_summary:
-            st.session_state["analysis_summary"] = analysis_summary
-
-        product_recommendations = load_from_storage("product_recommendations", None)
-        if product_recommendations:
-            st.session_state["product_recommendations"] = product_recommendations
-
-        st.session_state["data_restored"] = True
-        logger.info("Data restoration completed")
-    except Exception as exc:  # pragma: no cover - defensive
-        logger.error("Failed to restore data from storage: %s", exc)
-        st.session_state["data_restored"] = True
 
 
 restore_data_from_storage()
@@ -247,23 +205,11 @@ def _render_home() -> None:
 
                 if cols[0].button(i18n.t("common.btn_confirm"), key=confirm_key):
                     session_utils.record_anomaly_feedback(anomaly, "confirmed")
-                    remaining = [
-                        item
-                        for item in session_utils.get_active_anomalies()
-                        if item.get("transaction_id") != anomaly["transaction_id"]
-                    ]
-                    session_utils.update_anomaly_state(active=remaining)
                     st.toast(i18n.t("common.toast_confirmed"))
                     st.rerun()
 
                 if cols[1].button(i18n.t("common.btn_mark_fraud"), key=fraud_key):
                     session_utils.record_anomaly_feedback(anomaly, "fraud")
-                    remaining = [
-                        item
-                        for item in session_utils.get_active_anomalies()
-                        if item.get("transaction_id") != anomaly["transaction_id"]
-                    ]
-                    session_utils.update_anomaly_state(active=remaining)
                     st.toast(i18n.t("common.toast_fraud"))
                     st.rerun()
         st.divider()
@@ -418,40 +364,10 @@ PAGES: dict[str, Callable[[], None]] = {
 }
 
 
-def _refresh_anomaly_state() -> None:
-    """Recompute anomaly detection results only when transaction data changes."""
-    i18n = get_i18n()
-    transactions = session_utils.get_transactions()
-    if not transactions:
-        session_utils.update_anomaly_state(
-            active=[],
-            message=i18n.t("app.no_transaction_data"),
-        )
-        return
-
-    # Performance optimization: Only recompute if data or locale changed
-    current_hash = hash(
-        (i18n.locale, tuple((t.id, t.amount, t.date) for t in transactions))
-    )
-    last_hash = st.session_state.get("anomaly_last_hash")
-
-    if current_hash == last_hash:
-        # Data unchanged, skip expensive computation
-        return
-
-    report = compute_anomaly_report(
-        transactions,
-        whitelist_merchants=session_utils.get_trusted_merchants(),
-        locale=i18n.locale,
-    )
-    session_utils.sync_anomaly_state(report)
-    st.session_state["anomaly_last_hash"] = current_hash
-
-
 def main() -> None:
     """Application bootstrap."""
     init_session_state()
-    _refresh_anomaly_state()
+    session_utils.refresh_anomaly_report()
     i18n = get_i18n()
 
     with st.sidebar:
@@ -616,13 +532,7 @@ def main() -> None:
                 **responsive_width_kwargs(st.button),
             ):
                 export_data = {
-                    "transactions": load_from_storage("transactions", []),
-                    "monthly_budget": load_from_storage("monthly_budget", 5000.0),
-                    "chat_history": load_from_storage("chat_history", []),
-                    "analysis_summary": load_from_storage("analysis_summary", []),
-                    "product_recommendations": load_from_storage(
-                        "product_recommendations", []
-                    ),
+                    **session_utils.load_saved_session(),
                     "export_time": datetime.now().isoformat(),
                 }
                 json_data = json.dumps(export_data, ensure_ascii=False, indent=2)

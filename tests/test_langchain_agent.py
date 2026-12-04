@@ -4,6 +4,7 @@ directly (no LLM call needed) and the Phase-3 locale-aware currency symbol."""
 from __future__ import annotations
 
 from datetime import date, timedelta
+from unittest.mock import patch
 
 import pytest
 
@@ -31,17 +32,13 @@ def _txn(id_, days_ago, category, amount):
 
 @pytest.fixture
 def agent_factory():
-    """Build a LangChainFinanceAgent without hitting the real LangChain
-    agent-initialization machinery -- only the plain tool methods are
-    under test here, not the ChatOpenAI-backed executor."""
+    """构造真实工具实例，隔离外部执行器。"""
 
     def _build(locale="en_US", monthly_budget=1000.0, transactions=None):
-        agent = LangChainFinanceAgent.__new__(LangChainFinanceAgent)
-        agent.transactions = LangChainFinanceAgent._normalize_transactions(
-            transactions or []
-        )
-        agent.monthly_budget = monthly_budget
-        agent.currency_symbol = "¥" if locale == "zh_CN" else "$"
+        with patch.object(LangChainFinanceAgent, "_setup_agent"):
+            agent = LangChainFinanceAgent(
+                transactions or [], monthly_budget=monthly_budget, locale=locale, api_key="test"
+            )
         return agent
 
     return _build
@@ -110,7 +107,7 @@ def test_tool_query_category_found_uses_currency_symbol(agent_factory):
     assert "$100.00" in result
 
 
-def test_normalize_transactions_accepts_mixed_dict_and_model_input():
+def test_normalize_transactions_accepts_mixed_dict_and_model_input(agent_factory):
     txn_model = _txn("t1", 0, "餐饮", 100.0)
     txn_dict = {
         "id": "t2",
@@ -119,7 +116,7 @@ def test_normalize_transactions_accepts_mixed_dict_and_model_input():
         "category": "交通",
         "amount": 50.0,
     }
-    normalized = LangChainFinanceAgent._normalize_transactions([txn_model, txn_dict])
+    normalized = agent_factory(transactions=[txn_model, txn_dict]).transactions
     assert len(normalized) == 2
     assert all(isinstance(t, Transaction) for t in normalized)
 
@@ -128,3 +125,30 @@ def test_init_requires_api_key(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     with pytest.raises(RuntimeError):
         LangChainFinanceAgent([], api_key=None, base_url=None)
+
+
+def test_chat_manager_supplies_prior_turns_to_langchain_prompt(monkeypatch):
+    from langchain_core.language_models.llms import LLM
+
+    from modules.chat_manager import ChatManager
+
+    prompts = []
+
+    class RecordingModel(LLM):
+        @property
+        def _llm_type(self):
+            return "recording"
+
+        def _call(self, prompt, stop=None, run_manager=None, **kwargs):
+            prompts.append(prompt)
+            return "AI: completed reply"
+
+    model = RecordingModel()
+    monkeypatch.setattr("services.langchain_agent.ChatOpenAI", lambda **kwargs: model)
+    history = [{"role": "user", "content": "Earlier question"},
+               {"role": "assistant", "content": "Earlier answer"}]
+    manager = ChatManager(history=history, locale="en_US", api_key="test")
+    assert list(manager.generate_response("A follow-up question", stream=True)) == ["completed reply"]
+    assert len(prompts) == 1
+    for text in ("Earlier question", "Earlier answer", "A follow-up question"):
+        assert prompts[0].count(text) == 1

@@ -1,11 +1,3 @@
-"""Tests for pages/bill_upload.py parsing helpers -- Excel column mapping,
-manual JSON/CSV import, and Phase-3 localized error messages.
-
-Includes a regression test for the manual-CSV-import crash bug found and
-fixed during this pass: `_parse_manual_input`'s CSV branch referenced an
-undefined `idx` whenever a row lacked an explicit `id` column.
-"""
-
 from __future__ import annotations
 
 import io
@@ -13,7 +5,11 @@ import io
 import pandas as pd
 import pytest
 
-from pages.bill_upload import _parse_excel_file, _parse_manual_input
+from modules.bill_import import (
+    _parse_excel_file,
+    parse_manual_input,
+    parse_structured_file,
+)
 from utils.i18n import I18n
 
 
@@ -31,7 +27,7 @@ def test_parse_excel_file_maps_known_column_aliases():
             "total_amount": [36.5],
         }
     )
-    transactions = _parse_excel_file(_excel_bytes(df))
+    transactions = _parse_excel_file(_excel_bytes(df), I18n("en_US"))
     assert len(transactions) == 1
     assert transactions[0].merchant == "Starbucks"
     assert transactions[0].amount == 36.5
@@ -81,7 +77,7 @@ def test_parse_excel_file_skips_rows_with_missing_merchant_or_zero_amount():
             "amount": [10.0, 20.0, 0.0],
         }
     )
-    transactions = _parse_excel_file(_excel_bytes(df))
+    transactions = _parse_excel_file(_excel_bytes(df), I18n("en_US"))
     # Row 2 has no merchant, row 3 has a zero amount -- both should be skipped.
     assert len(transactions) == 1
     assert transactions[0].merchant == "Valid Co"
@@ -95,7 +91,7 @@ def test_parse_excel_file_no_valid_rows_raises_localized_error():
 
 def test_parse_manual_input_json_list():
     raw = '[{"id": "1", "date": "2025-01-01", "merchant": "A", "category": "餐饮", "amount": 36.5}]'
-    transactions = _parse_manual_input(raw)
+    transactions = parse_manual_input(raw, I18n("en_US"))
     assert len(transactions) == 1
     assert transactions[0].merchant == "A"
 
@@ -104,18 +100,18 @@ def test_parse_manual_input_json_generates_id_when_missing():
     raw = (
         '[{"date": "2025-01-01", "merchant": "A", "category": "餐饮", "amount": 36.5}]'
     )
-    transactions = _parse_manual_input(raw)
+    transactions = parse_manual_input(raw, I18n("en_US"))
     assert transactions[0].id  # non-empty, auto-generated
 
 
 def test_parse_manual_input_json_non_list_root_raises():
     with pytest.raises(ValueError):
-        _parse_manual_input('{"not": "a list"}')
+        parse_manual_input('{"not": "a list"}', I18n("en_US"))
 
 
 def test_parse_manual_input_csv_basic():
     raw = "id,date,merchant,category,amount\n1,2025-01-01,A,餐饮,36.5\n"
-    transactions = _parse_manual_input(raw)
+    transactions = parse_manual_input(raw, I18n("en_US"))
     assert len(transactions) == 1
     assert transactions[0].merchant == "A"
 
@@ -125,11 +121,20 @@ def test_parse_manual_input_csv_without_id_column_does_not_crash():
     whenever a pasted CSV row lacked an explicit `id` column -- the most
     common case for hand-typed manual entry."""
     raw = "date,merchant,category,amount\n2025-01-01,Starbucks,餐饮,36.5\n2025-01-02,Metro,交通,12.0\n"
-    transactions = _parse_manual_input(raw)
+    transactions = parse_manual_input(raw, I18n("en_US"))
     assert len(transactions) == 2
     assert transactions[0].id and transactions[1].id
     assert transactions[0].id != transactions[1].id
 
 
 def test_parse_manual_input_empty_string_returns_empty_list():
-    assert _parse_manual_input("   ") == []
+    assert parse_manual_input("   ", I18n("en_US")) == []
+
+
+def test_misnamed_workbook_and_csv_preserve_source_and_explicit_id():
+    csv = "id,date,merchant,category,amount\nlegacy,2025-01-01,Shop,Food,12.5\n"
+    xlsx = _excel_bytes(pd.read_csv(io.StringIO(csv)))
+    for data, text in [(xlsx, "Excel file: bill.csv"), (csv.encode(), csv)]:
+        result = parse_structured_file("bill.csv", data, I18n("en_US"))
+        assert result.text == text
+        assert result.transactions[0].id == "legacy"

@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
-import os
-from typing import Iterable, List
+from typing import Iterable
 
-import pandas as pd
 from dotenv import load_dotenv
 from langchain.agents import AgentExecutor, AgentType, Tool, initialize_agent
 from langchain.memory import ConversationBufferMemory
 from langchain_openai import ChatOpenAI
 
 from models.entities import Transaction
-from modules.analysis import calculate_category_totals
+from modules.ledger import (
+    calculate_category_totals,
+    current_month_spent,
+    normalize_transactions,
+)
+from utils.i18n import I18n
+from utils.model_config import STANDARD_REQUEST_SECONDS, TEXT_MODEL, ModelConfig
 
 load_dotenv()
 
@@ -25,61 +29,29 @@ class LangChainFinanceAgent:
         transactions: Iterable[Transaction | dict],
         *,
         monthly_budget: float = 0.0,
-        model: str = "gpt-4o-mini",
+        model: str = TEXT_MODEL,
         api_key: str | None = None,
         base_url: str | None = None,
         locale: str = "en_US",
+        history: Iterable[dict] = (),
     ) -> None:
-        self.transactions = self._normalize_transactions(transactions)
+        self.transactions = normalize_transactions(transactions)
         self.monthly_budget = monthly_budget
         self.model = model
-        self.api_key = api_key or os.getenv("OPENAI_API_KEY")
-        self.base_url = base_url or os.getenv("OPENAI_BASE_URL")
-        self.currency_symbol = "¥" if locale == "zh_CN" else "$"
+        config = ModelConfig.from_env()
+        self.api_key = api_key or config.api_key
+        self.base_url = base_url or config.base_url
+        self.currency_symbol = I18n(locale).currency_symbol
 
         if not self.api_key:
             raise RuntimeError(
                 "OPENAI_API_KEY is not configured; LangChain agent unavailable."
             )
 
-        self._setup_agent()
-
-    @staticmethod
-    def _normalize_transactions(
-        transactions: Iterable[Transaction | dict],
-    ) -> List[Transaction]:
-        normalized: List[Transaction] = []
-        for txn in transactions:
-            if isinstance(txn, Transaction):
-                normalized.append(txn)
-            elif isinstance(txn, dict):
-                normalized.append(Transaction(**txn))
-        return normalized
-
-    def _transactions_dataframe(self) -> pd.DataFrame:
-        if not self.transactions:
-            return pd.DataFrame(columns=["date", "category", "amount"])
-        data = [
-            {
-                "date": pd.to_datetime(txn.date),
-                "category": txn.category,
-                "amount": float(txn.amount),
-            }
-            for txn in self.transactions
-        ]
-        df = pd.DataFrame(data)
-        df.sort_values("date", inplace=True)
-        return df
+        self._setup_agent(history)
 
     def _tool_query_budget(self, _: str) -> str:
-        df = self._transactions_dataframe()
-        spent = 0.0
-        if not df.empty:
-            today = pd.Timestamp.today()
-            mask = (df["date"].dt.month == today.month) & (
-                df["date"].dt.year == today.year
-            )
-            spent = float(df.loc[mask, "amount"].sum())
+        spent = current_month_spent(self.transactions)
         if self.monthly_budget <= 0:
             return "You haven't set a monthly budget yet. Please set one first."
         remaining = max(0.0, self.monthly_budget - spent)
@@ -111,8 +83,9 @@ class LangChainFinanceAgent:
             return f"No spending records found for category '{category}'."
         return f"Estimated spending for '{category}' is {self.currency_symbol}{amount:.2f}."
 
-    def _setup_agent(self) -> None:
+    def _setup_agent(self, history: Iterable[dict]) -> None:
         llm = ChatOpenAI(
+            timeout=STANDARD_REQUEST_SECONDS,
             model=self.model,
             temperature=0.3,
             api_key=self.api_key,
@@ -121,6 +94,11 @@ class LangChainFinanceAgent:
         memory = ConversationBufferMemory(
             memory_key="chat_history", return_messages=True
         )
+        for message in history:
+            if message.get("role") == "user":
+                memory.chat_memory.add_user_message(message["content"])
+            elif message.get("role") == "assistant":
+                memory.chat_memory.add_ai_message(message["content"])
         tools = [
             Tool(
                 name="query_budget",

@@ -65,6 +65,7 @@ def test_backend_falls_back_to_workspace_when_home_unwritable(tmp_path, monkeypa
     is not writable -- it should fall back to a workspace-local path."""
     import utils.storage as storage_module
 
+    monkeypatch.delenv("WEFINANCE_STORAGE_FILE", raising=False)
     unwritable_home = tmp_path / "unwritable_home"
     unwritable_home.mkdir()
     unwritable_home.chmod(0o400)
@@ -76,3 +77,68 @@ def test_backend_falls_back_to_workspace_when_home_unwritable(tmp_path, monkeypa
         assert resolved.parent.name == ".wefinance"
     finally:
         unwritable_home.chmod(0o700)
+
+
+def test_failed_write_preserves_existing_data(_isolated_storage):
+    assert save_to_storage("monthly_budget", 300)
+    before = _isolated_storage.storage_file.read_bytes()
+    assert save_to_storage("invalid", object()) is False
+    assert save_to_storage("invalid_unicode", "\ud800") is False
+    assert _isolated_storage.storage_file.read_bytes() == before
+
+
+def test_unreadable_document_is_preserved_until_explicit_clear(_isolated_storage):
+    path = _isolated_storage.storage_file
+    path.write_text("{interrupted")
+    assert save_to_storage("monthly_budget", 200) is False
+    assert path.read_text() == "{interrupted"
+
+
+def _write_fields(path, prefix):
+    from utils.storage import FileStorageBackend
+
+    backend = FileStorageBackend(path)
+    return all(backend.save(f"{prefix}{i}", i) for i in range(12))
+
+
+def test_session_threads_preserve_each_others_fields(_isolated_storage):
+    from concurrent.futures import ThreadPoolExecutor
+
+    path = _isolated_storage.storage_file
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(_write_fields, path, "a")
+        second = pool.submit(_write_fields, path, "b")
+        assert first.result() and second.result()
+    for prefix in ("a", "b"):
+        assert [load_from_storage(f"{prefix}{i}") for i in range(12)] == list(range(12))
+
+
+def test_clear_symlink_preserves_target(tmp_path):
+    from utils.storage import FileStorageBackend
+
+    target = tmp_path / "ledger.json"
+    target.write_text("{}")
+    link = tmp_path / "current.json"
+    link.symlink_to(target)
+    backend = FileStorageBackend(link)
+    assert backend.save("monthly_budget", 200)
+    assert link.is_symlink()
+    assert backend.clear()
+    assert not link.is_symlink()
+    assert json.loads(target.read_text()) == {"wefinance_monthly_budget": 200}
+
+
+def test_readonly_file_stays_readonly(_isolated_storage):
+    path = _isolated_storage.storage_file
+    path.write_text("{}")
+    path.chmod(0o400)
+    try:
+        import os
+
+        import pytest
+        if os.access(path, os.W_OK):
+            pytest.skip("当前用户可以写入只读文件")
+        assert _isolated_storage.save("new", 1) is False
+        assert path.read_text() == "{}"
+    finally:
+        path.chmod(0o600)

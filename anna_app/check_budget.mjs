@@ -1,19 +1,5 @@
-// Checks the per-currency budget helpers in bundle/app.js: node anna_app/check_budget.mjs
-// app.js needs the Anna SDK and a DOM, so load it without its import line and
-// its main() call, and export the pure helpers.
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-
-const src = readFileSync(new URL("./bundle/app.js", import.meta.url), "utf8");
-const body = src
-  .replace(/^import .*\n/m, "")
-  .replace(/\nmain\(\)\.catch[\s\S]*$/, "\n");
-assert.notEqual(body, src);
-const tmp = join(mkdtempSync(join(tmpdir(), "wefinance-")), "app.mjs");
-writeFileSync(tmp, `${body}\nexport { budgetFor, migrateBudgets, overviewCurrencyOf };\n`);
-const { budgetFor, migrateBudgets, overviewCurrencyOf } = await import(tmp);
+import { budgetFor, migrateBudgets, overviewCurrencyOf, spendingOverview } from "./bundle/budget.mjs";
 
 // A USD budget must not be reused as a CNY budget.
 assert.equal(budgetFor({ USD: 1000 }, "USD"), 1000);
@@ -32,4 +18,11 @@ const txns = [
 assert.equal(overviewCurrencyOf(txns), "CNY");
 assert.equal(overviewCurrencyOf([]), "USD");
 
+const overview = spendingOverview(txns, { CNY: 40 });
+assert.deepEqual(overview.monthRows, [{ key: "2026-09", amount: 45 }]);
+assert.deepEqual(overview.categoryRows, [{ label: "Other", amount: 45 }]);
+assert.equal(overview.otherCount, 2);
+assert.equal(overview.totalSpent, 45);
+assert.equal(overview.remaining, -5);
+assert.equal(spendingOverview(txns, { CNY: 0 }).usageRate, 0);
 console.log("budget checks passed");

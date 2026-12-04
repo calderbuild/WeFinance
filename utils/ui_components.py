@@ -78,7 +78,6 @@ def render_financial_health_card(transactions: List[Transaction]) -> None:
     """
     i18n = get_i18n()
     budget = get_monthly_budget()
-    is_zh = i18n.locale == "zh_CN"
 
     # 计算支出总额
     total_spent = sum(tx.amount for tx in transactions)
@@ -87,16 +86,16 @@ def render_financial_health_card(transactions: List[Transaction]) -> None:
 
     # 健康状态判断
     if usage_rate < 60:
-        status = "健康" if is_zh else "Healthy"
+        status = i18n.t("health_card.healthy")
         status_type = "healthy"
     elif usage_rate < 85:
-        status = "良好" if is_zh else "Good"
+        status = i18n.t("health_card.good")
         status_type = "healthy"
     elif usage_rate < 100:
-        status = "注意" if is_zh else "Caution"
+        status = i18n.t("health_card.caution")
         status_type = "warning"
     else:
-        status = "超支" if is_zh else "Overspent"
+        status = i18n.t("health_card.overspent")
         status_type = "danger"
 
     # 生成环形进度条
@@ -104,15 +103,6 @@ def render_financial_health_card(transactions: List[Transaction]) -> None:
 
     # 生成状态徽章
     status_badge = render_status_badge(status, status_type)
-
-    # 多语言标签
-    labels = {
-        "title": "财务健康" if is_zh else "Financial Health",
-        "budget": "月度预算" if is_zh else "Budget",
-        "spent": "已支出" if is_zh else "Spent",
-        "remaining": "剩余" if is_zh else "Remaining",
-        "usage": "使用率" if is_zh else "Usage",
-    }
 
     # 渲染卡片
     # 注意：st.markdown 底层走 CommonMark HTML block 规则，字符串内任何空行都会
@@ -129,7 +119,7 @@ def render_financial_health_card(transactions: List[Transaction]) -> None:
                     text-transform: uppercase;
                     letter-spacing: 0.05em;
                     margin-bottom: {SPACING["xs"]};
-                ">{labels["title"]}</div>
+                ">{i18n.t('health_card.title')}</div>
                 <div style="margin-bottom: {SPACING["sm"]};">
                     {status_badge}
                 </div>
@@ -151,7 +141,7 @@ def render_financial_health_card(transactions: List[Transaction]) -> None:
                         text-transform: uppercase;
                         letter-spacing: 0.05em;
                         margin-bottom: {SPACING["xs"]};
-                    ">{labels["budget"]}</div>
+                    ">{i18n.t('health_card.budget')}</div>
                     <div style="
                         font-family: {FONTS["mono"]};
                         font-size: {FONTS["size_xl"]};
@@ -168,7 +158,7 @@ def render_financial_health_card(transactions: List[Transaction]) -> None:
                         text-transform: uppercase;
                         letter-spacing: 0.05em;
                         margin-bottom: {SPACING["xs"]};
-                    ">{labels["spent"]}</div>
+                    ">{i18n.t('health_card.spent')}</div>
                     <div style="
                         font-family: {FONTS["mono"]};
                         font-size: {FONTS["size_xl"]};
@@ -185,7 +175,7 @@ def render_financial_health_card(transactions: List[Transaction]) -> None:
                         text-transform: uppercase;
                         letter-spacing: 0.05em;
                         margin-bottom: {SPACING["xs"]};
-                    ">{labels["remaining"]}</div>
+                    ">{i18n.t('health_card.remaining')}</div>
                     <div style="
                         font-family: {FONTS["mono"]};
                         font-size: {FONTS["size_xl"]};
@@ -203,7 +193,7 @@ def render_financial_health_card(transactions: List[Transaction]) -> None:
                     text-transform: uppercase;
                     letter-spacing: 0.05em;
                     margin-bottom: {SPACING["xs"]};
-                ">{labels["usage"]}</div>
+                ">{i18n.t('health_card.usage')}</div>
                 {progress_ring}
             </div>
         </div>

@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import json
 import logging
-import os
 import re
 from typing import Any, Dict, Iterable, List, Tuple
 
@@ -14,11 +13,53 @@ from dotenv import load_dotenv
 from openai import OpenAI
 
 from models.entities import Recommendation, Transaction
-from utils.error_handling import safe_call
+from modules.ledger import transaction_frame
+from utils.error_handling import UserFacingError, safe_call
 from utils.i18n import I18n
+from utils.model_config import (
+    QUICK_REQUEST_SECONDS,
+    STANDARD_REQUEST_SECONDS,
+    ModelConfig,
+)
 
 load_dotenv()
 logger = logging.getLogger(__name__)
+
+
+# 高级问卷选项数量常量，便于统一维护
+QUESTION_OPTION_COUNT = 3
+
+
+def normalize_question_options(raw_options: Iterable[Any]) -> List[Tuple[str, int]]:
+    """将不同格式的选项统一为(label, score)结构，避免LLM输出差异导致崩溃"""
+
+    normalized: List[Tuple[str, int]] = []
+    for option in raw_options or []:
+        label: str | None = None
+        score_value: Any = None
+
+        if isinstance(option, dict):
+            label = option.get("label") or option.get("text") or option.get("option")
+            score_value = option.get("score") or option.get("value")
+        elif isinstance(option, (list, tuple)) and len(option) >= 2:
+            label = str(option[0])
+            score_value = option[1]
+        else:
+            continue
+
+        if not label:
+            continue
+
+        try:
+            score_int = int(score_value)
+        except (TypeError, ValueError):
+            continue
+
+        normalized.append((str(label), score_int))
+
+    if len(normalized) < QUESTION_OPTION_COUNT:
+        return []
+    return normalized[:QUESTION_OPTION_COUNT]
 
 
 class RecommendationService:
@@ -36,12 +77,14 @@ class RecommendationService:
 
     def __init__(self):
         """Initialize with OpenAI client for LLM-powered recommendations."""
-        self.api_key = os.getenv("OPENAI_API_KEY")
-        self.base_url = os.getenv("OPENAI_BASE_URL")
-        self.model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+        config = ModelConfig.from_env()
+        self.api_key = config.api_key
+        self.base_url = config.base_url
+        self.model = config.model
         # 详细报告使用GPT-4o完整模型（更强大，适合长文本生成）
         self.report_model = "gpt-4o"
         self._client: OpenAI | None = None
+        self._assessed_allocation: tuple[str, dict] | None = None
 
     def _ensure_client(self) -> OpenAI:
         """Lazy-load OpenAI client."""
@@ -95,7 +138,7 @@ class RecommendationService:
 
         raise last_error
 
-    @safe_call(timeout=30, fallback=None, error_message="LLM风险评估失败")
+    @safe_call(timeout=STANDARD_REQUEST_SECONDS, fallback=None, error_message="LLM风险评估失败")
     def _conduct_risk_assessment_llm(
         self,
         responses: Dict[str, int],
@@ -120,9 +163,9 @@ class RecommendationService:
             return None
 
         score = sum(responses.values())
-        monthly_avg = float(user_profile.get("monthly_avg", 0))
-        volatility = float(user_profile.get("volatility", 0))
-        investable = float(user_profile.get("investable", 0))
+        monthly_avg = float(user_profile.get("monthly_average", user_profile.get("monthly_avg", 0)))
+        volatility = float(user_profile.get("spending_volatility", user_profile.get("volatility", 0)))
+        investable = float(user_profile.get("investable_amount", user_profile.get("investable", 0)))
 
         if locale == "en_US":
             prompt = f"""You are a professional financial advisor. Assess user's true risk tolerance comprehensively.
@@ -203,6 +246,7 @@ Requirements:
 
         try:
             response = client.chat.completions.create(
+                timeout=STANDARD_REQUEST_SECONDS,
                 model=self.model,
                 temperature=0.0,  # 风险评估需要稳定输出
                 messages=[
@@ -232,7 +276,7 @@ Requirements:
             reasoning = data.get("reasoning", [])
 
             # 验证
-            if risk_profile not in ["conservative", "balanced", "aggressive"]:
+            if risk_profile not in self.ALLOCATION_RULES:
                 logger.warning(f"无效的risk_profile: {risk_profile}")
                 return None
 
@@ -257,18 +301,17 @@ Requirements:
             return None
 
     def conduct_risk_assessment(
-        self, responses: Dict[str, int], user_profile: Dict[str, float] | None = None
+        self, responses: Dict[str, int], user_profile: Dict[str, float] | None = None, *, locale: str = "zh_CN"
     ) -> str:
         """Map questionnaire responses to a risk profile key (增强版：优先LLM，fallback到规则)."""
 
-        # 尝试LLM评估
+        # 本次评估独立，失败时不能沿用上一笔的配置。
+        self._assessed_allocation = None
         if user_profile:
-            llm_result = self._conduct_risk_assessment_llm(responses, user_profile)
+            llm_result = self._conduct_risk_assessment_llm(responses, user_profile, locale)
             if llm_result:
-                risk_profile, allocation, reasoning = llm_result
-                # 存储LLM推荐的资产配置和推理过程
-                self._llm_allocation = allocation
-                self._llm_reasoning = reasoning
+                risk_profile, allocation, _ = llm_result
+                self._assessed_allocation = (risk_profile, allocation)
                 logger.info(f"使用LLM风险评估结果: {risk_profile}")
                 return risk_profile
 
@@ -285,15 +328,15 @@ Requirements:
         """Return asset allocation percentages based on risk appetite (增强版：优先LLM推荐，fallback到固定规则)."""
 
         # 如果有LLM推荐的配置，使用它
-        if hasattr(self, "_llm_allocation") and self._llm_allocation:
+        if self._assessed_allocation and self._assessed_allocation[0] == risk_profile:
             logger.info("使用LLM推荐的资产配置")
-            return self._llm_allocation
+            return self._assessed_allocation[1].copy()
 
         # Fallback到固定规则
         logger.info("使用fallback资产配置规则")
         return self.ALLOCATION_RULES.get(
             risk_profile, self.ALLOCATION_RULES["balanced"]
-        )
+        ).copy()
 
     @staticmethod
     def _parse_goal(goal_text: str) -> Tuple[str, float | None, int | None]:
@@ -331,46 +374,6 @@ Requirements:
             "max_drawdown": self.MAX_DRAWDOWN[risk_profile],
         }
 
-    def _transactions_dataframe(
-        self, transactions: Iterable[Transaction]
-    ) -> pd.DataFrame:
-        rows = [
-            {
-                "date": pd.to_datetime(txn.date),
-                "amount": float(txn.amount),
-                "category": txn.category or "其他",
-            }
-            for txn in transactions
-        ]
-        if not rows:
-            return pd.DataFrame(columns=["date", "amount", "category"])
-        df = pd.DataFrame(rows)
-        df.sort_values("date", inplace=True)
-        return df
-
-    @staticmethod
-    def _monthly_average(df: pd.DataFrame) -> float:
-        if df.empty:
-            return 0.0
-        monthly = df.copy()
-        monthly["year_month"] = monthly["date"].dt.to_period("M")
-        grouped = monthly.groupby("year_month")["amount"].sum()
-        return float(grouped.mean()) if not grouped.empty else 0.0
-
-    @staticmethod
-    def _spending_volatility(df: pd.DataFrame) -> float:
-        if df.empty:
-            return 0.0
-        monthly = df.copy()
-        monthly["year_month"] = monthly["date"].dt.to_period("M")
-        grouped = monthly.groupby("year_month")["amount"].sum()
-        if len(grouped) < 2:
-            return 0.0
-        mean = grouped.mean()
-        if mean == 0:
-            return 0.0
-        return float(grouped.std(ddof=0) / mean)
-
     @staticmethod
     def _category_breakdown(df: pd.DataFrame) -> Dict[str, float]:
         if df.empty:
@@ -398,25 +401,17 @@ Requirements:
             ratio = 0.3
         return round(monthly_avg * ratio, 2)
 
-    def _format_allocation_desc(
-        self, allocation: Dict[str, float], i18n: I18n
-    ) -> Tuple[str, str]:
-        allocation_desc = ", ".join(
-            f"{i18n.t('recommendation.assets.' + asset)} {percentage * 100:.0f}%"
-            for asset, percentage in allocation.items()
-        )
-        allocation_rationale = "\n".join(
-            f"- {i18n.t('recommendation.assets.' + asset)}: {percentage * 100:.0f}%"
-            for asset, percentage in allocation.items()
-        )
-        return allocation_desc, allocation_rationale
-
     def analyze_transactions(
         self, transactions: Iterable[Transaction]
     ) -> Dict[str, float | Dict[str, float]]:
-        df = self._transactions_dataframe(transactions)
-        monthly_avg = self._monthly_average(df)
-        volatility = self._spending_volatility(df)
+        df = transaction_frame(transactions)
+        monthly_avg = volatility = 0.0
+        if not df.empty:
+            monthly = df.groupby(df["date"].dt.to_period("M"))["amount"].sum()
+            monthly_avg = float(monthly.mean())
+            if len(monthly) >= 2 and monthly_avg:
+                volatility = float(monthly.std(ddof=0) / monthly_avg)
+        df["category"] = df["category"].replace("", "其他")
         breakdown = self._category_breakdown(df)
         investable = self._estimate_investable(monthly_avg)
         return {
@@ -445,7 +440,10 @@ Requirements:
 
         i18n = I18n(locale)
         allocation = self.generate_allocation(risk_profile)
-        allocation_desc, _ = self._format_allocation_desc(allocation, i18n)
+        asset_labels = i18n.translations.get("recommendation", {}).get("assets", {})
+        allocation_desc = ", ".join(
+            f"{asset_labels.get(asset, asset)} {share * 100:.0f}%" for asset, share in allocation.items()
+        )
 
         goal_name, _, _ = self._parse_goal(investment_goal)
         goal_text = goal_name or i18n.t("recommendation.goal_default")
@@ -521,6 +519,30 @@ Requirements:
 
         return recs
 
+    def build_plan(
+        self, transactions: Iterable[Transaction], responses: Dict[str, int],
+        investment_goal: str, *, locale: str = "zh_CN",
+    ) -> dict:
+        """返回机器可用的风险键以及同一次评估的本地化结果。"""
+        metrics = self.analyze_transactions(transactions)
+        # 将metrics作为user_profile传递给LLM风险评估
+        risk_key = self.conduct_risk_assessment(responses, user_profile=metrics, locale=locale)
+        risk_name = I18n(locale).t(f"recommendation.risk_name.{risk_key}")
+        recs = self.generate_recommendations(
+            transactions,
+            risk_profile=risk_key,
+            investment_goal=investment_goal,
+            locale=locale,
+            metrics=metrics,
+        )
+        return {
+            "recommendations": recs,
+            "financial_profile": metrics,
+            "risk_level": risk_name,
+            "risk_profile": risk_key,
+            "locale": locale,
+        }
+
     def create_plan(
         self,
         responses: Dict[str, int],
@@ -530,18 +552,8 @@ Requirements:
     ) -> Tuple[List[Recommendation], Dict[str, float | Dict[str, float]], str]:
         """High-level orchestrator returning recommendations and derived metrics."""
 
-        metrics = self.analyze_transactions(transactions)
-        # 将metrics作为user_profile传递给LLM风险评估
-        risk_key = self.conduct_risk_assessment(responses, user_profile=metrics)
-        risk_name = I18n(locale).t(f"recommendation.risk_name.{risk_key}")
-        recs = self.generate_recommendations(
-            transactions,
-            risk_profile=risk_key,
-            investment_goal=investment_goal,
-            locale=locale,
-            metrics=metrics,
-        )
-        return recs, metrics, risk_name
+        plan = self.build_plan(transactions, responses, investment_goal, locale=locale)
+        return plan["recommendations"], plan["financial_profile"], plan["risk_level"]
 
     def generate(
         self,
@@ -553,20 +565,99 @@ Requirements:
     ) -> Dict[str, object]:
         """Public API returning recommendation payload for UI consumption."""
 
-        recommendations, metrics, risk_name = self.create_plan(
-            responses=responses,
-            investment_goal=investment_goal,
-            transactions=transactions,
-            locale=locale,
-        )
-        return {
-            "recommendations": recommendations,
-            "financial_profile": metrics,
-            "risk_level": risk_name,
-            "locale": locale,
-        }
+        plan = self.build_plan(transactions, responses, investment_goal, locale=locale)
+        del plan["risk_profile"]  # 保留已发布的四字段协议。
+        return plan
 
-    @safe_call(timeout=30, fallback=None, error_message="个性化问题生成失败")
+    def generate_guidance_text(
+        self, locale: str, monthly_avg: float, budget: float, investable: float
+    ) -> tuple[str, str]:
+        """生成引导文案（LLM动态生成）"""
+        i18n = I18n(locale)
+        currency_symbol = i18n.currency_symbol
+
+        @safe_call(timeout=QUICK_REQUEST_SECONDS, fallback=None, error_message="引导文案生成失败")
+        def _call_llm():
+            client = self._ensure_client()
+
+            prompt = f"""你是一位专业的理财顾问，正在引导用户进行风险评估和投资规划。
+
+用户财务状况：
+- 月均支出：{currency_symbol}{monthly_avg:.0f}
+- 月度预算：{currency_symbol}{budget:.0f}
+- 可投资金额：{currency_symbol}{investable:.0f}
+
+请生成两段引导文案：
+1. 风险评估引导（10-15字）：引导用户了解自己的风险承受能力
+2. 投资目标引导（10-15字）：引导用户明确投资目标
+
+要求：
+- 语言自然、亲切、专业
+- 不使用"步骤1"、"步骤2"这种机械化表述
+- 根据用户财务状况提供针对性引导
+
+返回JSON格式：
+{{
+  "risk_guidance": "风险评估引导文案",
+  "goal_guidance": "投资目标引导文案"
+}}
+"""
+
+            if locale == "en_US":
+                prompt = f"""You are a professional financial advisor guiding users through risk assessment and investment planning.
+
+User's financial situation:
+- Monthly spending: {currency_symbol}{monthly_avg:.0f}
+- Monthly budget: {currency_symbol}{budget:.0f}
+- Investable amount: {currency_symbol}{investable:.0f}
+
+Generate two guidance texts:
+1. Risk assessment guidance (10-15 words): Guide users to understand their risk tolerance
+2. Investment goal guidance (10-15 words): Guide users to clarify investment goals
+
+Requirements:
+- Natural, friendly, professional language
+- Don't use mechanical phrases like "Step 1", "Step 2"
+- Provide targeted guidance based on user's financial situation
+
+Return JSON format:
+{{
+  "risk_guidance": "Risk assessment guidance text",
+  "goal_guidance": "Investment goal guidance text"
+}}
+"""
+
+            response = client.chat.completions.create(
+                model=self.model,
+                temperature=0.7,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": "你是专业的理财顾问，擅长用简洁亲切的语言引导用户。",
+                    },
+                    {"role": "user", "content": prompt},
+                ],
+                timeout=QUICK_REQUEST_SECONDS,
+            )
+
+            content = response.choices[0].message.content or ""
+            data = json.loads(self._strip_code_fences(content))
+            return data.get("risk_guidance", ""), data.get("goal_guidance", "")
+
+        try:
+            result = _call_llm()
+        except UserFacingError:
+            result = None
+        if result and result[0] and result[1]:
+            return result
+
+        # 后备方案
+        return (
+            i18n.t("recommendation.guidance_fallback_risk"),
+            i18n.t("recommendation.guidance_fallback_goal"),
+        )
+
+    @safe_call(timeout=STANDARD_REQUEST_SECONDS, fallback=None, error_message="个性化问题生成失败")
     def generate_personalized_questions(
         self,
         transactions: Iterable[Transaction],
@@ -591,7 +682,8 @@ Requirements:
             return None
 
         # 分析用户消费数据
-        metrics = self.analyze_transactions(transactions)
+        txn_list = list(transactions)
+        metrics = self.analyze_transactions(txn_list)
         monthly_avg = float(metrics.get("monthly_average", 0.0) or 0.0)
         volatility = float(metrics.get("spending_volatility", 0.0) or 0.0)
         investable = float(metrics.get("investable_amount", 0.0) or 0.0)
@@ -603,8 +695,6 @@ Requirements:
         # 消费特征分析
         top_category = next(iter(breakdown.keys())) if breakdown else "其他"
         top_category_share = next(iter(breakdown.values())) if breakdown else 0
-
-        txn_list = list(transactions)
 
         if locale == "en_US":
             system_prompt = """You are a professional financial advisor. Generate 3-5 personalized risk assessment questions based on user's real spending data."""
@@ -702,7 +792,7 @@ Requirements:
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
-                timeout=30,
+                timeout=STANDARD_REQUEST_SECONDS,
             )
 
             content = response.choices[0].message.content
@@ -720,14 +810,20 @@ Requirements:
                 logger.warning(f"生成的问题数量不足: {len(questions)}")
                 return None
 
-            # 验证格式
-            for q in questions:
-                if not all(key in q for key in ["id", "question", "options"]):
-                    logger.warning("问题格式不完整")
+            question_ids = set()
+            for question in questions:
+                question_id = question.get("id")
+                options = question.get("options", [])
+                if (not question_id or str(question_id) in question_ids
+                        or not isinstance(question.get("question"), str)
+                        or not question["question"].strip()):
+                    logger.warning("问卷缺少有效的问题或唯一标识")
                     return None
-                if len(q["options"]) != 3:
-                    logger.warning(f"选项数量不是3个: {len(q['options'])}")
+                normalized = normalize_question_options(options)
+                if len(options) != QUESTION_OPTION_COUNT or len({label for label, _ in normalized}) != QUESTION_OPTION_COUNT:
+                    logger.warning("问题缺少三个可选答案")
                     return None
+                question_ids.add(str(question_id))
 
             logger.info(f"成功生成{len(questions)}个个性化问题")
             return questions
@@ -784,14 +880,16 @@ Requirements:
             categories[cat] = categories.get(cat, 0) + txn.amount
 
         # 消费类别详情（按 locale 选择货币符号，避免英文报告里混入人民币符号）
-        currency = "$" if locale == "en_US" else "¥"
-        unknown_merchant = "Unknown merchant" if locale == "en_US" else "未知商户"
-        category_details = "\n".join(
-            f"  - **{cat}**: {currency}{amount:,.2f} ({amount / total_amount * 100:.1f}%)"
-            for cat, amount in sorted(
-                categories.items(), key=lambda x: x[1], reverse=True
-            )
-        )
+        i18n = I18n("en_US" if locale == "en_US" else "zh_CN")
+        currency = i18n.currency_symbol
+        unknown_merchant = i18n.t("common.unknown_merchant")
+        category_lines = []
+        for cat, amount in sorted(categories.items(), key=lambda item: item[1], reverse=True):
+            line = f"  - **{cat}**: {currency}{amount:,.2f}"
+            if total_amount:
+                line += f" ({amount / total_amount * 100:.1f}%)"
+            category_lines.append(line)
+        category_details = "\n".join(category_lines)
 
         # 完整交易明细（供LLM深入分析）
         transaction_details = "\n".join(
@@ -799,13 +897,8 @@ Requirements:
             for t in sorted(txn_list, key=lambda x: x.date)
         )
 
-        # 风险映射
-        risk_map = {
-            "conservative": "保守型",
-            "balanced": "平衡型",
-            "aggressive": "进取型",
-        }
-        risk_name_cn = risk_map.get(risk_profile, "平衡型")
+        risk_key = risk_profile if risk_profile in self.ALLOCATION_RULES else "balanced"
+        risk_name = i18n.t(f"recommendation.risk_name.{risk_key}")
 
         # 资产配置详情
         allocation_details = "\n".join(
@@ -823,7 +916,7 @@ Requirements:
 - Monthly Spending: ${monthly_avg:,.2f}
 - Spending Volatility: {volatility:.2%}
 - Investable Amount: ${investable:,.2f}/month
-- Risk Tolerance: {risk_profile} ({risk_name_cn})
+- Risk Tolerance: {risk_profile} ({risk_name})
 - Investment Goal: {investment_goal or "Not specified"}
 - Total Transactions: {len(txn_list)} records, ${total_amount:,.2f}
 
@@ -914,7 +1007,7 @@ Format Requirements:
 - 月均消费：¥{monthly_avg:,.2f}
 - 消费波动率：{volatility:.2%}
 - 可投资金额：¥{investable:,.2f}/月
-- 风险偏好：{risk_profile} ({risk_name_cn})
+- 风险偏好：{risk_profile} ({risk_name})
 - 投资目标：{investment_goal or "未明确指定"}
 - 交易记录：{len(txn_list)}笔，累计¥{total_amount:,.2f}
 

@@ -2,55 +2,23 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List, Tuple
+from typing import Dict, List, Tuple
 
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
 from models.entities import Recommendation, Transaction
-from services.recommendation_service import RecommendationService
+from services.recommendation_service import (
+    RecommendationService,
+    normalize_question_options,
+)
 from utils import session as session_utils
 from utils.session import get_i18n, get_monthly_budget, set_product_recommendations
 from utils.ui_components import (
     render_financial_health_card,
     responsive_width_kwargs,
 )
-
-# 高级问卷选项数量常量，便于统一维护
-QUESTION_OPTION_COUNT = 3
-
-
-def _normalize_question_options(raw_options: Iterable[Any]) -> List[Tuple[str, int]]:
-    """将不同格式的选项统一为(label, score)结构，避免LLM输出差异导致崩溃"""
-
-    normalized: List[Tuple[str, int]] = []
-    for option in raw_options or []:
-        label: str | None = None
-        score_value: Any = None
-
-        if isinstance(option, dict):
-            label = option.get("label") or option.get("text") or option.get("option")
-            score_value = option.get("score") or option.get("value")
-        elif isinstance(option, (list, tuple)) and len(option) >= 2:
-            label = str(option[0])
-            score_value = option[1]
-        else:
-            continue
-
-        if not label:
-            continue
-
-        try:
-            score_int = int(score_value)
-        except (TypeError, ValueError):
-            continue
-
-        normalized.append((str(label), score_int))
-
-    if len(normalized) < QUESTION_OPTION_COUNT:
-        return []
-    return normalized[:QUESTION_OPTION_COUNT]
 
 
 def _get_fallback_questions(i18n) -> List[Dict[str, object]]:
@@ -88,7 +56,7 @@ def _generate_cached_recommendation(
     service = RecommendationService()
     transactions = [Transaction(**dict(entry)) for entry in transactions_dump]
     responses = dict(responses_tuple)
-    result = service.generate(
+    result = service.build_plan(
         transactions=transactions,
         responses=responses,
         investment_goal=goal,
@@ -127,7 +95,7 @@ def _collect_risk_answers(
             or f"问题 {idx + 1}"
         )
 
-        normalized_options = _normalize_question_options(question.get("options", []))
+        normalized_options = normalize_question_options(question.get("options", []))
         if not normalized_options:
             st.warning(i18n.t("recommendation.option_load_error", prompt=prompt))
             continue
@@ -163,111 +131,7 @@ def _generate_guidance_text(
     budget: float,
     investable: float,
 ) -> Tuple[str, str]:
-    """生成引导文案（LLM动态生成）"""
-    import json
-    import os
-
-    from openai import OpenAI
-
-    from utils.error_handling import UserFacingError, safe_call
-    from utils.i18n import I18n
-
-    currency_symbol = I18n(locale).currency_symbol
-
-    @safe_call(timeout=15, fallback=None, error_message="引导文案生成失败")
-    def _call_llm():
-        client = OpenAI(
-            api_key=os.getenv("OPENAI_API_KEY"),
-            base_url=os.getenv("OPENAI_BASE_URL"),
-        )
-
-        prompt = f"""你是一位专业的理财顾问，正在引导用户进行风险评估和投资规划。
-
-用户财务状况：
-- 月均支出：{currency_symbol}{monthly_avg:.0f}
-- 月度预算：{currency_symbol}{budget:.0f}
-- 可投资金额：{currency_symbol}{investable:.0f}
-
-请生成两段引导文案：
-1. 风险评估引导（10-15字）：引导用户了解自己的风险承受能力
-2. 投资目标引导（10-15字）：引导用户明确投资目标
-
-要求：
-- 语言自然、亲切、专业
-- 不使用"步骤1"、"步骤2"这种机械化表述
-- 根据用户财务状况提供针对性引导
-
-返回JSON格式：
-{{
-  "risk_guidance": "风险评估引导文案",
-  "goal_guidance": "投资目标引导文案"
-}}
-"""
-
-        if locale == "en_US":
-            prompt = f"""You are a professional financial advisor guiding users through risk assessment and investment planning.
-
-User's financial situation:
-- Monthly spending: {currency_symbol}{monthly_avg:.0f}
-- Monthly budget: {currency_symbol}{budget:.0f}
-- Investable amount: {currency_symbol}{investable:.0f}
-
-Generate two guidance texts:
-1. Risk assessment guidance (10-15 words): Guide users to understand their risk tolerance
-2. Investment goal guidance (10-15 words): Guide users to clarify investment goals
-
-Requirements:
-- Natural, friendly, professional language
-- Don't use mechanical phrases like "Step 1", "Step 2"
-- Provide targeted guidance based on user's financial situation
-
-Return JSON format:
-{{
-  "risk_guidance": "Risk assessment guidance text",
-  "goal_guidance": "Investment goal guidance text"
-}}
-"""
-
-        response = client.chat.completions.create(
-            model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-            temperature=0.7,
-            messages=[
-                {
-                    "role": "system",
-                    "content": "你是专业的理财顾问，擅长用简洁亲切的语言引导用户。",
-                },
-                {"role": "user", "content": prompt},
-            ],
-            timeout=15,
-        )
-
-        content = response.choices[0].message.content or ""
-        # 清理markdown代码块
-        content = content.strip()
-        if content.startswith("```json"):
-            content = content[7:]
-        if content.startswith("```"):
-            content = content[3:]
-        if content.endswith("```"):
-            content = content[:-3]
-        content = content.strip()
-
-        data = json.loads(content)
-        return data.get("risk_guidance", ""), data.get("goal_guidance", "")
-
-    try:
-        result = _call_llm()
-    except UserFacingError:
-        result = None
-    if result and result[0] and result[1]:
-        return result
-
-    # 后备方案
-    i18n = get_i18n()
-    return (
-        i18n.t("recommendation.guidance_fallback_risk"),
-        i18n.t("recommendation.guidance_fallback_goal"),
-    )
+    return RecommendationService().generate_guidance_text(locale, monthly_avg, budget, investable)
 
 
 def _render_results(results: Dict[str, object]) -> None:
@@ -423,13 +287,13 @@ def render() -> None:
     )
 
     # 风险偏好选择（简化为单选）
+    risk_options = {
+        i18n.t(f"recommendation.risk_option_{key}"): key
+        for key in RecommendationService.ALLOCATION_RULES
+    }
     risk_preference = st.radio(
         i18n.t("recommendation.risk_preference_label"),
-        options=[
-            i18n.t("recommendation.risk_option_conservative"),
-            i18n.t("recommendation.risk_option_balanced"),
-            i18n.t("recommendation.risk_option_aggressive"),
-        ],
+        options=list(risk_options),
         index=1,
         key="quick_risk_preference",
         horizontal=True,
@@ -442,14 +306,7 @@ def render() -> None:
         disabled=not goal_input.strip(),
         key="generate_quick_report",
     ):
-        # 映射风险偏好到profile key
-        if "保守" in risk_preference or "Conservative" in risk_preference:
-            risk_profile_key = "conservative"
-        elif "进取" in risk_preference or "Aggressive" in risk_preference:
-            risk_profile_key = "aggressive"
-        else:
-            risk_profile_key = "balanced"
-
+        risk_profile_key = risk_options[risk_preference]
         with st.spinner(i18n.t("recommendation.spinner_quick_report")):
             try:
                 service = RecommendationService()
@@ -524,22 +381,24 @@ def render() -> None:
     ):
         st.caption(i18n.t("recommendation.advanced_mode_caption"))
 
-        # 生成个性化问题（LLM动态生成）
-        with st.spinner(i18n.t("common.loading")):
-            service = RecommendationService()
-            questions = service.generate_personalized_questions(
-                transactions=transactions,
-                budget=budget,
-                locale=locale,
-            )
+        service = RecommendationService()
+        metrics = service.analyze_transactions(transactions)
+        context = (metrics, len(transactions), budget, locale)
+        cached = st.session_state.get("investment_questionnaire")
+        if cached is None or cached["context"] != context:
+            with st.spinner(i18n.t("common.loading")):
+                questions = service.generate_personalized_questions(transactions, budget, locale)
+            cached = {"context": context, "questions": questions}
+            st.session_state["investment_questionnaire"] = cached
 
-        # 如果LLM生成失败，使用后备问题
+        questions = cached["questions"]
         if not questions:
             st.info(i18n.t("recommendation.fallback_questionnaire_notice"))
+            if st.button(i18n.t("recommendation.retry_questions"), key="retry_questions"):
+                st.session_state["investment_questionnaire"] = None
+                st.rerun()
             questions = _get_fallback_questions(i18n)
 
-        # 计算财务指标用于生成引导文案
-        metrics = service.analyze_transactions(transactions)
         monthly_avg = float(metrics.get("monthly_average", 0.0) or 0.0)
         investable = float(metrics.get("investable_amount", 0.0) or 0.0)
 
@@ -580,13 +439,7 @@ def render() -> None:
             # 保存数据到session
             st.session_state["risk_responses"] = answers
             st.session_state["investment_goal"] = goal
-            risk_level_str = results.get("risk_level", "")
-            if "保守" in risk_level_str or "conservative" in risk_level_str.lower():
-                st.session_state["risk_profile_key"] = "conservative"
-            elif "进取" in risk_level_str or "aggressive" in risk_level_str.lower():
-                st.session_state["risk_profile_key"] = "aggressive"
-            else:
-                st.session_state["risk_profile_key"] = "balanced"
+            st.session_state["risk_profile_key"] = results["risk_profile"]
 
             recommendation_payload = [dict(item) for item in results["recommendations"]]
             set_product_recommendations(recommendation_payload)

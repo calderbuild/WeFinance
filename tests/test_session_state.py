@@ -14,11 +14,15 @@ from utils.session import (
     get_chat_history,
     get_i18n,
     get_monthly_budget,
+    get_transactions,
     get_trusted_merchants,
     init_session_state,
+    load_saved_session,
     record_anomaly_feedback,
+    refresh_anomaly_report,
     remove_trusted_merchant,
     reset_session_state,
+    restore_data_from_storage,
     set_chat_history,
     set_monthly_budget,
     set_transactions,
@@ -163,3 +167,46 @@ def test_build_chat_cache_key_differs_by_locale(sample_transactions):
     key_en = build_chat_cache_key("hello", sample_transactions, 5000.0, "en_US")
     key_zh = build_chat_cache_key("hello", sample_transactions, 5000.0, "zh_CN")
     assert key_en != key_zh
+
+
+def test_saved_session_restores_legacy_values_only_once(_isolated_storage):
+    saved = load_saved_session()
+    assert set(saved) == {"transactions", "monthly_budget", "analysis_summary", "chat_history", "product_recommendations"}
+    assert saved["monthly_budget"] == 5000
+    legacy = {"id": "old", "date": "2025-01-01", "merchant": "Cafe", "category": "Food", "amount": 12}
+    _isolated_storage.save("transactions", [legacy])
+    _isolated_storage.save("monthly_budget", "900")
+    restore_data_from_storage()
+    assert get_monthly_budget() == 900.0
+    assert get_transactions()[0].date == date(2025, 1, 1)
+    assert load_saved_session()["transactions"] == [legacy]
+    _isolated_storage.save("monthly_budget", 500)
+    restore_data_from_storage()
+    assert get_monthly_budget() == 900.0
+
+
+def test_anomaly_cache_follows_whitelist_and_merchant_changes():
+    entries = [
+        dict(id=str(i), date="2025-01-01", category="Food", amount=1, merchant="Cafe")
+        for i in range(11)
+    ]
+    entries[-1].update(amount=100, merchant="Outlier")
+    set_transactions(entries)
+    assert refresh_anomaly_report()["items"][0]["merchant"] == "Outlier"
+    add_trusted_merchant("Outlier")
+    assert refresh_anomaly_report()["items"] == []
+    entries[-1]["merchant"] = "Changed"
+    set_transactions(entries)
+    assert refresh_anomaly_report()["items"][0]["merchant"] == "Changed"
+    reset_session_state(["anomaly_flags"])
+    refresh_anomaly_report()
+    record_anomaly_feedback(get_active_anomalies()[0], "fraud")
+    refresh_anomaly_report()
+    assert get_active_anomalies() == []
+    set_transactions([])
+    refresh_anomaly_report()
+    assert not get_active_anomalies()
+    remove_trusted_merchant("Outlier")
+    set_transactions(entries)
+    assert refresh_anomaly_report()["items"][0]["merchant"] == "Changed"
+    assert not get_active_anomalies()

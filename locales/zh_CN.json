@@ -158,6 +158,8 @@
     "pdf_render_fail_suggestion": "可尝试重新导出为标准PDF或转成图片后再次上传。"
   },
   "bill_upload": {
+    "retry_save": "重新保存",
+    "save_failed": "交易保存失败，请保留已选文件并重试。",
     "title": "📤 账单上传与OCR识别",
     "subtitle": "将账单图片、PDF或CSV拖入此处，系统会自动完成OCR识别与结构化处理。",
     "uploader_help": "支持PNG、JPG、JPEG、PDF、CSV；单文件不超过 {size}MB，可一次上传至多10个文件。",
@@ -293,6 +295,75 @@
     "anomaly_none": "未检测到异常交易。",
     "footer_note": "本视图基于你已上传的账单数据重新聚合展示，不新增数据来源，不构成经营决策依据。"
   },
+  "insights": {
+    "change": {
+      "title": "分类支出变化",
+      "detail": "您本月在「{display_category}」上的支出比上月增加了 {delta_pct:.1f}%（多花{currency_symbol}{delta_amount:.0f}）",
+      "dining": {
+        "action": "每周自备午餐2-3次，月省约¥{monthly_save:.0f}",
+        "follow_up": "减少外卖订单，使用堂食优惠，月省约¥{delivery_save:.0f}"
+      },
+      "transit": {
+        "action": "办理月卡或交通套餐，月省约¥{monthly_save:.0f}",
+        "follow_up": "优化出行路线，合并近距离行程"
+      },
+      "shopping": {
+        "action": "设置购物清单，减少冲动消费，月省约¥{monthly_save:.0f}",
+        "follow_up": "等待促销活动，避免高峰期购买"
+      },
+      "entertainment": {
+        "action": "使用年度会员或套餐优惠，月省约¥{monthly_save:.0f}",
+        "follow_up": "选择性价比更高的娱乐活动"
+      },
+      "general": {
+        "action": "分析具体支出明细，识别可优化项目",
+        "follow_up": "设置该类别月度预算，控制增长趋势"
+      }
+    },
+    "recent": {
+      "title": "近期开销趋势",
+      "detail": "最近 {days} 天的平均日消费约为 ¥{avg:.2f}（按此速度月消费约¥{monthly_projected:.0f}）",
+      "high": {
+        "action": "设置每日消费目标¥{daily_target:.0f}，月省¥{potential_save:.0f}",
+        "follow_up": "使用消费记录App，实时追踪每日支出"
+      },
+      "moderate": {
+        "action": "继续保持当前消费水平，关注异常大额支出",
+        "follow_up": "设置每周预算提醒，避免后期超支"
+      },
+      "low": {
+        "action": "消费控制良好，可考虑将结余用于投资理财",
+        "follow_up": "建立应急基金，提升财务安全性"
+      }
+    },
+    "concentration": {
+      "title": "消费集中度提示",
+      "detail": "目前「{display_category}」类别的支出最高，约为 ¥{top_amount:.2f}（占总支出{concentration_pct:.0f}%）",
+      "high": {
+        "action": "该类别占比{concentration_pct:.0f}%，考虑优化可月省¥{potential_save:.0f}",
+        "follow_up": "制定该类别专项预算，分散消费风险"
+      },
+      "moderate": {
+        "action": "该类别占比{concentration_pct:.0f}%，属于合理范围",
+        "follow_up": "可关注其他类别支出，保持平衡"
+      },
+      "low": {
+        "action": "消费分布均衡，财务结构健康",
+        "follow_up": "继续保持多元化消费，避免单一类别过度集中"
+      }
+    }
+  },
+  "health_card": {
+    "title": "财务健康",
+    "budget": "月度预算",
+    "spent": "已支出",
+    "remaining": "剩余",
+    "usage": "使用率",
+    "healthy": "健康",
+    "good": "良好",
+    "caution": "注意",
+    "overspent": "超支"
+  },
   "chat": {
     "title": "💬 对话式财务顾问",
     "subtitle": "向AI提问预算、消费和理财相关问题，获得个性化建议。",
@@ -300,6 +371,10 @@
     "budget_help": "用于计算本月剩余额度，建议结合实际每月可支配收入设置。",
     "current_budget_info": "使用月度预算：{budget}（可在侧边栏修改）",
     "sample_title": "💡 示例问题：",
+    "sample_category_spent": "我这个月{category}花了多少？",
+    "sample_budget_left": "还剩{remaining:.0f}元预算，怎么合理安排？",
+    "sample_category_advice": "我的{category}消费算高吗？如何优化？",
+    "sample_personal_advice": "给我一个适合我的理财建议",
     "sample_q1": "我这个月还能花多少？",
     "sample_q2": "我最近在哪方面花钱最多？",
     "sample_q3": "什么是ETF？",
@@ -420,6 +495,7 @@
     "btn_download_short": "💾 下载报告",
     "advanced_mode_label": "🔧 高级模式：完整风险评估问卷（可选）",
     "advanced_mode_caption": "适合需要精细化风险评估的用户，通过多维度问卷深度分析您的风险承受能力。",
+    "retry_questions": "重试个性化问卷",
     "fallback_questionnaire_notice": "使用简化版问卷（智能问题生成暂时不可用）",
     "fallback_q1_prompt": "您能接受的最大亏损是多少？",
     "fallback_q1_option1": "5%以内，几乎不能亏损",

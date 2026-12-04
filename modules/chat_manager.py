@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import time
 from typing import Iterable, List, Optional
 
@@ -12,8 +11,14 @@ from dotenv import load_dotenv
 from openai import OpenAI, OpenAIError
 
 from models.entities import Transaction
-from modules.analysis import calculate_category_totals
+from modules.ledger import (
+    calculate_category_totals,
+    current_month_spent,
+    normalize_transactions,
+    transaction_frame,
+)
 from utils.i18n import I18n
+from utils.model_config import QUICK_REQUEST_SECONDS, ModelConfig
 
 try:  # Optional LangChain integration
     from services.langchain_agent import LangChainFinanceAgent
@@ -40,13 +45,12 @@ class ChatManager:
         locale: str | None = None,
     ) -> None:
         self.history: List[dict] = history if history is not None else []
-        self.transactions: List[Transaction] = self._normalize_transactions(
-            transactions
-        )
+        self.transactions: List[Transaction] = normalize_transactions(transactions or [])
         self.monthly_budget = monthly_budget if monthly_budget is not None else 0.0
-        self.model = model or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-        self.api_key = api_key or os.getenv("OPENAI_API_KEY")
-        self.base_url = base_url or os.getenv("OPENAI_BASE_URL")
+        config = ModelConfig.from_env()
+        self.model = model or config.model
+        self.api_key = api_key or config.api_key
+        self.base_url = base_url or config.base_url
         self.locale = locale or "zh_CN"
         self.i18n = I18n(self.locale)
         self.system_prompt_template = self.i18n.t("chat.system_prompt")
@@ -54,23 +58,9 @@ class ChatManager:
         self._client: Optional[OpenAI] = None
         self._lc_agent: Optional[LangChainFinanceAgent] = None
 
-    @staticmethod
-    def _normalize_transactions(
-        transactions: Optional[Iterable[Transaction | dict]],
-    ) -> List[Transaction]:
-        if not transactions:
-            return []
-        normalized: List[Transaction] = []
-        for txn in transactions:
-            if isinstance(txn, Transaction):
-                normalized.append(txn)
-            elif isinstance(txn, dict):
-                normalized.append(Transaction(**txn))
-        return normalized
-
-    def update_transactions(self, transactions: Iterable[Transaction | dict]) -> None:
+    def update_transactions(self, transactions: Iterable[Transaction | dict] | None) -> None:
         """Replace stored transactions, keeping conversions consistent."""
-        self.transactions = self._normalize_transactions(transactions)
+        self.transactions = normalize_transactions(transactions or [])
         self._lc_agent = None
 
     def set_monthly_budget(self, amount: float) -> None:
@@ -89,31 +79,6 @@ class ChatManager:
     # ------------------------------------------------------------------ #
     # Data-driven helpers
     # ------------------------------------------------------------------ #
-    def _transactions_dataframe(self) -> pd.DataFrame:
-        if not self.transactions:
-            return pd.DataFrame(columns=["date", "category", "amount"])
-
-        records = [
-            {
-                "date": pd.to_datetime(txn.date),
-                "category": txn.category,
-                "amount": float(txn.amount),
-            }
-            for txn in self.transactions
-        ]
-        df = pd.DataFrame(records)
-        df.sort_values("date", inplace=True)
-        return df
-
-    def _current_month_spent(self) -> float:
-        df = self._transactions_dataframe()
-        if df.empty:
-            return 0.0
-
-        today = pd.Timestamp.today()
-        mask = (df["date"].dt.month == today.month) & (df["date"].dt.year == today.year)
-        return float(df.loc[mask, "amount"].sum())
-
     def _transactions_summary_text(self) -> str:
         if not self.transactions:
             return self.i18n.t("common.no_data")
@@ -141,7 +106,7 @@ class ChatManager:
             top_category = self.i18n.t("common.no_data")
             top_amount = 0.0
 
-        spent = self._current_month_spent()
+        spent = current_month_spent(self.transactions)
         remaining = (
             max(0.0, self.monthly_budget - spent) if self.monthly_budget else 0.0
         )
@@ -183,7 +148,7 @@ class ChatManager:
         )
 
         if has_budget_hint:
-            spent = self._current_month_spent()
+            spent = current_month_spent(self.transactions)
             if self.monthly_budget <= 0:
                 return self.i18n.t("chat.heuristic_no_budget")
             remaining = self.monthly_budget - spent
@@ -207,7 +172,7 @@ class ChatManager:
             "平均" in normalized
             and any(token in normalized for token in ("近", "最近"))
         ) or ("average" in lowered and ("recent" in lowered or "last" in lowered)):
-            df = self._transactions_dataframe()
+            df = transaction_frame(self.transactions)
             if df.empty:
                 return self.i18n.t("chat.heuristic_no_transactions")
             window_start = df["date"].max() - pd.Timedelta(days=2)
@@ -260,7 +225,7 @@ class ChatManager:
             else:
                 return agent_answer
 
-        spent = self._current_month_spent()
+        spent = current_month_spent(self.transactions)
         remaining = (
             max(0.0, self.monthly_budget - spent) if self.monthly_budget else 0.0
         )
@@ -288,7 +253,7 @@ class ChatManager:
                         temperature=0.2,
                         messages=messages,
                         stream=True,
-                        timeout=15,
+                        timeout=QUICK_REQUEST_SECONDS,
                     )
                     for chunk in completion_stream:
                         if chunk.choices and chunk.choices[0].delta.content:
@@ -306,7 +271,7 @@ class ChatManager:
                         model=self.model,
                         temperature=0.2,
                         messages=messages,
-                        timeout=15,
+                        timeout=QUICK_REQUEST_SECONDS,
                     )
                     content = completion.choices[0].message.content
                     if not content:
@@ -315,6 +280,9 @@ class ChatManager:
                     return content
 
             except (OpenAIError, RuntimeError) as exc:
+                if stream and full_response:
+                    # 已向页面交付内容，重放请求会重复已显示的文字。
+                    raise
                 errors.append(str(exc))
                 logger.warning("LLM调用失败（第%s次）: %s", attempt + 1, exc)
                 time_wait = 0.5 * (attempt + 1)
@@ -371,5 +339,6 @@ class ChatManager:
                 api_key=self.api_key,
                 base_url=self.base_url,
                 locale=self.locale,
+                history=self.get_context(),
             )
         return self._lc_agent

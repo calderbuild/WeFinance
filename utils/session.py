@@ -12,43 +12,84 @@ from typing import Any, Dict, Iterable, List
 import streamlit as st
 
 from models.entities import Transaction
+from modules.analysis import compute_anomaly_report
 from utils.i18n import I18n
-from utils.storage import save_to_storage
+from utils.storage import load_storage_fields, save_to_storage
 
 logger = logging.getLogger(__name__)
 
 
-DEFAULT_STATE: Dict[str, Any] = {
+PERSISTED_DEFAULTS: Dict[str, Any] = {
     "transactions": [],
+    "monthly_budget": 5000.0,
+    "chat_history": [],
+    "analysis_summary": [],
+    "product_recommendations": [],
+}
+
+DEFAULT_STATE: Dict[str, Any] = {
+    **PERSISTED_DEFAULTS,
     "ocr_raw_text": "",
     "ocr_results": [],
-    "analysis_summary": [],
-    "chat_history": [],
+    "parsed_uploads": {},
+    "posted_upload_ids": set(),
+    "import_summary_context": None,
     "user_profile": None,
-    "product_recommendations": [],
     "anomaly_flags": [],
     "anomaly_history": [],
     "trusted_merchants": [],
     "anomaly_message": "",
+    "anomaly_report_cache": None,
+    "investment_questionnaire": None,
     "locale": "en_US",
     "chat_cache": {},
     "chat_cache_version": 0,
-    "monthly_budget": 5000.0,
     "data_restored": False,
     "selected_page": "home",  # 确保默认从首页开始
 }
+
+
+def load_saved_session() -> dict:
+    """导出和恢复共用同一份持久字段清单，保留旧文件的缺省值。"""
+    return load_storage_fields(deepcopy(PERSISTED_DEFAULTS))
+
+
+def restore_data_from_storage() -> None:
+    """Hydrate Streamlit session state from persisted storage."""
+    if st.session_state.get("data_restored", False):
+        return
+
+    try:
+        saved = load_saved_session()
+        if saved["transactions"]:
+            transactions = [
+                _normalize_transaction(entry).model_dump(mode="json")
+                for entry in saved["transactions"]
+                if isinstance(entry, (Transaction, dict))
+            ]
+            st.session_state["transactions"] = transactions
+            logger.info("Restored %d transactions from storage", len(transactions))
+
+        if saved["monthly_budget"] is not None:
+            st.session_state["monthly_budget"] = float(saved["monthly_budget"])
+        st.session_state["chat_history"] = list(saved["chat_history"] or [])
+        for key in ("analysis_summary", "product_recommendations"):
+            if saved[key]:
+                st.session_state[key] = saved[key]
+
+        st.session_state["data_restored"] = True
+        logger.info("Data restoration completed")
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.error("Failed to restore data from storage: %s", exc)
+        st.session_state["data_restored"] = True
+
 
 
 def init_session_state() -> None:
     """Ensure every expected key exists in `st.session_state`."""
     for key, default_value in DEFAULT_STATE.items():
         if key not in st.session_state:
-            if isinstance(default_value, list):
-                st.session_state[key] = list(default_value)
-            elif isinstance(default_value, dict):
-                st.session_state[key] = dict(default_value)
-            else:
-                st.session_state[key] = default_value
+            st.session_state[key] = deepcopy(default_value)
 
     if "i18n" not in st.session_state:
         st.session_state["i18n"] = I18n(st.session_state.get("locale", "en_US"))
@@ -79,12 +120,13 @@ def _serialize_transaction_entry(entry: Transaction | dict) -> Dict[str, Any]:
     return data
 
 
-def _persist_state(key: str, value: Any) -> None:
+def _persist_state(key: str, value: Any) -> bool:
     """Persist a session value to storage while swallowing I/O errors."""
     try:
-        save_to_storage(key, value)
+        return save_to_storage(key, value)
     except Exception as exc:  # pragma: no cover - defensive
         logger.warning("Failed to persist %s: %s", key, exc)
+        return False
 
 
 def _invalidate_chat_cache() -> None:
@@ -114,6 +156,17 @@ def set_transactions(transactions: Iterable[Transaction | dict]) -> None:
     st.session_state["transactions"] = serialized
     _persist_state("transactions", serialized)
     _invalidate_chat_cache()
+
+
+def append_import_transactions(transactions: Iterable[Transaction]) -> bool:
+    """磁盘保存成功后再更新活动账本，写入失败可直接重试。"""
+    serialized = [_serialize_transaction_entry(txn) for txn in get_transactions()]
+    serialized.extend(_serialize_transaction_entry(txn) for txn in transactions)
+    if not _persist_state("transactions", serialized):
+        return False
+    st.session_state["transactions"] = serialized
+    _invalidate_chat_cache()
+    return True
 
 
 def get_trusted_merchants() -> List[str]:
@@ -190,6 +243,9 @@ def record_anomaly_feedback(anomaly: Dict[str, Any], status: str) -> None:
     ]
     existing.append(record)
     update_anomaly_state(history=existing)
+    if status in {"confirmed", "fraud"}:
+        active = [item for item in get_active_anomalies() if item.get("transaction_id") != anomaly_id]
+        update_anomaly_state(active=active)
 
 
 def sync_anomaly_state(report: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -211,6 +267,32 @@ def sync_anomaly_state(report: Dict[str, Any]) -> List[Dict[str, Any]]:
         active.append(anomaly)
     update_anomaly_state(active=active, message=report.get("message"))
     return active
+
+
+def refresh_anomaly_report() -> dict:
+    """同一会话的首页与洞察共用报告，缓存涵盖检测输入和展示字段。"""
+    transactions = get_transactions()
+    i18n = get_i18n()
+    whitelist = tuple(sorted(get_trusted_merchants()))
+    key = (
+        i18n.locale,
+        whitelist,
+        tuple((t.id, t.date, t.amount, t.category, t.merchant) for t in transactions),
+    )
+    cached = st.session_state.get("anomaly_report_cache")
+    if cached and cached[0] == key:
+        report = cached[1]
+    else:
+        report = compute_anomaly_report(
+            transactions, whitelist_merchants=whitelist, locale=i18n.locale
+        )
+        st.session_state["anomaly_report_cache"] = (key, report)
+
+    # 用户反馈可独立于检测输入变化，每次按当前历史重建活动列表。
+    sync_anomaly_state(report)
+    message = report.get("message") if transactions else "app.no_transaction_data"
+    st.session_state["anomaly_message"] = i18n.t(message) if message else ""
+    return report
 
 
 def get_i18n() -> I18n:
@@ -241,7 +323,7 @@ def switch_locale(locale: str) -> None:
 
 def get_monthly_budget() -> float:
     """Return the globally configured monthly budget."""
-    return float(st.session_state.get("monthly_budget", 5000.0))
+    return float(st.session_state.get("monthly_budget", PERSISTED_DEFAULTS["monthly_budget"]))
 
 
 def set_monthly_budget(amount: float) -> None:
@@ -285,8 +367,10 @@ def build_chat_cache_key(
     transactions: Iterable[Transaction | dict],
     budget: float,
     locale: str,
+    *,
+    history: List[dict] | None = None,
 ) -> str:
-    """基于提示词+账本+预算生成缓存键，避免跨数据复用。"""
+    """包含调用方提供的对话上下文，旧的四参数调用保持原键。"""
 
     entries = [_serialize_transaction_entry(txn) for txn in transactions]
     entries.sort(key=lambda item: item.get("id", ""))
@@ -296,5 +380,8 @@ def build_chat_cache_key(
         "locale": locale,
         "transactions": entries,
     }
+    if history is not None:
+        payload["history"] = history
+        payload["month"] = date.today().strftime("%Y-%m")
     raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
