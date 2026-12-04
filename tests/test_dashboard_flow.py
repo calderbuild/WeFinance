@@ -1,14 +1,17 @@
 """从 Streamlit 入口验证结构化导入、消费洞察和顾问对话。"""
 
 import io
+from pathlib import Path
 
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
+APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
+
 
 def test_csv_upload_reaches_insights_and_chat_without_model_key(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    app = AppTest.from_file("app.py", default_timeout=30).run()
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
 
     def open_page(name):
         app.session_state["selected_page"] = name
@@ -80,7 +83,7 @@ def test_partial_ocr_and_failed_save_retry_only_unfinished_work(monkeypatch, _is
     monkeypatch.setattr(st, "file_uploader", uploads)
     monkeypatch.setattr(OCRService, "__init__", lambda self: None)
     monkeypatch.setattr(OCRService, "process_files", recognize)
-    app = AppTest.from_file("app.py", default_timeout=30).run()
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
     assert not app.exception
     assert [txn["id"] for txn in _isolated_storage.load("transactions")] == ["a.png", "c.png"]
     with monkeypatch.context() as failing:
@@ -106,7 +109,7 @@ def test_chat_uses_prior_turns_and_only_caches_completed_streams(monkeypatch):
             raise RuntimeError("interrupted")
 
     monkeypatch.setattr(ChatManager, "generate_response", stream)
-    app = AppTest.from_file("app.py", default_timeout=30).run()
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
     app.session_state["selected_page"] = "advisor_chat"
     app.run()
     for index in range(3):
@@ -131,7 +134,7 @@ def test_investment_questionnaire_stays_stable_while_answering(monkeypatch, samp
                              for score, label in enumerate(("Low", "Medium", "High"), 1)]}]
 
     monkeypatch.setattr(RecommendationService, "generate_personalized_questions", questions)
-    app = AppTest.from_file("app.py", default_timeout=30).run()
+    app = AppTest.from_file(str(APP_PATH), default_timeout=30).run()
     app.session_state["transactions"] = [t.model_dump(mode="json") for t in sample_transactions]
     app.session_state["selected_page"] = "investment_recs"
     app.run()
