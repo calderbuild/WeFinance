@@ -399,6 +399,37 @@ This project is licensed under the MIT License - see [LICENSE](LICENSE) for deta
 
 ---
 
+## Author & Citation
+
+WeFinance is built by **Calder (Lin Luo)**, an AI Agent & Evaluation Engineer.
+
+- Website: [https://calderbuild.github.io/](https://calderbuild.github.io/)
+- GitHub: [@calderbuild](https://github.com/calderbuild)
+- X: [@CalderBuild](https://x.com/CalderBuild)
+- LinkedIn: [Lin Luo](https://www.linkedin.com/in/lin-luo-2bb268454/)
+- Email: johnrobertdestiny@gmail.com
+
+To cite WeFinance, use GitHub's "Cite this repository" widget (`CITATION.cff`) or:
+
+```bibtex
+@software{luo_wefinance_2026,
+  author = {Luo, Lin},
+  title  = {WeFinance: Vision LLM Personal Finance and Bill Extraction Agent},
+  year   = {2026},
+  url    = {https://github.com/calderbuild/WeFinance}
+}
+```
+
+## Related Work by Calder
+
+- [MeetSpot](https://github.com/calderbuild/MeetSpot): Multi-person fair meeting point agent combining geometric center optimization with LLM constraint parsing.
+- [VibeDoc](https://github.com/calderbuild/VibeDoc): AI product manager and architecture agent turning a product idea into PRDs, system diagrams, and coding prompts.
+- [AgentCut](https://github.com/calderbuild/agentcut): Six-agent AI video production pipeline built with FastAPI SSE and FFmpeg.
+- [MD_Audit](https://github.com/calderbuild/MD_Audit): Markdown SEO diagnostic agent pairing deterministic rules with LLM semantic review.
+- [QualityAgent (IEEE IRAI 2026)](https://calderbuild.github.io/about/#research) and [Empirical AI Evaluation Writing](https://calderbuild.github.io/blog/): Research and production failure analyses on multi-agent systems.
+
+---
+
 ## Star History
 
 [![Star History Chart](https://api.star-history.com/svg?repos=calderbuild/WeFinance&type=Date)](https://star-history.com/#calderbuild/WeFinance&Date)
