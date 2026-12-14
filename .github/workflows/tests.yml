@@ -47,7 +47,9 @@ jobs:
         run: ruff check .
 
       - name: App bundle checks
-        run: node anna_app/check_budget.mjs
+        run: |
+          node anna_app/check_budget.mjs
+          node --test anna_app/tests/*.test.mjs
 
       - name: Check bundled tool protocols with the local host fixtures
         run: |

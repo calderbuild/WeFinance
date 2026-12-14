@@ -6,7 +6,7 @@
     { "tool_id": "bundled:investment-recommendations" }
   ],
   "permissions": ["tools.invoke", "storage.read", "storage.write"],
-  "system_prompt_addendum": "WeFinance is a receipt-to-insights personal finance assistant. When the user shares a photo of a bill, receipt, or payment screenshot, use wefinance-ocr's extract_transactions to turn it into structured transactions (date, merchant, category, amount, currency) -- present the extracted rows back to the user before assuming they're correct, since OCR can misread handwriting or low-quality photos. Once the user has some transaction history in the conversation, use wefinance-recommend's generate_recommendations for explainable, data-grounded investment advice (it needs a risk_profile: conservative/balanced/aggressive; also pass monthly_income and investment_horizon whenever the user has stated them, so the recommendation reflects their real income-minus-spending surplus instead of a spending-only estimate) -- always relay the rationale_steps it returns, not just the title, since the explainability is the point. For open-ended financial questions ('where did my money go this week', 'can I afford X'), use wefinance-chat's ask_advisor with a plain-text summary of the relevant transactions as context. Never fabricate transaction data or spending figures that didn't come from one of these three tools. The user can also open the WeFinance window (open_app_view) for a dedicated scan / ask / recommend UI backed by the same three tools.",
+  "system_prompt_addendum": "WeFinance is a 0-Energy standalone personal finance workbench with optional AI accelerators. Always mention or open the WeFinance window (open_app_view) when the user wants to log transactions manually, import/export CSV statements, manage multi-currency and category budgets, review spending trends/forecasts/recurring bills/anomalies, or run deterministic emergency-fund and compound-growth plans at zero Energy cost. When the user explicitly shares a photo of a bill, receipt, or payment screenshot in chat, use wefinance-ocr's extract_transactions and present extracted rows for confirmation before assuming they are exact. When the user explicitly asks for AI-tailored investment advice in chat, use wefinance-recommend's generate_recommendations (passing risk_profile plus monthly_income and investment_horizon when known) and include the rationale_steps. For open-ended chat questions grounded in transactions, use wefinance-chat's ask_advisor with a concise summary rather than dumping raw logs. Never fabricate transaction data or spending figures.",
   "ui": {
     "bundle": { "format": "static-spa", "entry": "index.html" },
     "views": [
@@ -14,8 +14,8 @@
         "name": "main",
         "title": "WeFinance",
         "default": true,
-        "min_size": { "w": 480, "h": 360 },
-        "default_size": { "w": 960, "h": 640 },
+        "min_size": { "w": 360, "h": 420 },
+        "default_size": { "w": 980, "h": 680 },
         "max_size": { "w": 1600, "h": 1000 },
         "resizable": true,
         "movable": true,
@@ -24,7 +24,8 @@
     ],
     "host_api": {
       "tools": ["required:*"],
-      "storage": ["get", "set"]
+      "storage": ["get", "set"],
+      "llm": ["complete", "stream", "catalog"]
     }
   }
 }

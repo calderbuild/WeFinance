@@ -2,71 +2,111 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>WeFinance</title>
     <link rel="stylesheet" href="./style.css" />
-    <!-- X conversion tracking base code -->
-    <script>
-      !function(e,t,n,s,u,a){e.twq||(s=e.twq=function(){s.exe?s.exe.apply(s,arguments):s.queue.push(arguments);
-      },s.version='1.1',s.queue=[],u=t.createElement(n),u.async=!0,u.src='https://static.ads-twitter.com/uwt.js',
-      a=t.getElementsByTagName(n)[0],a.parentNode.insertBefore(u,a))}(window,document,'script');
-      twq('config','rcfj9');
-    </script>
-    <!-- End X conversion tracking base code -->
   </head>
   <body>
     <header class="app-header">
-      <div class="brand">
-        <img class="brand-mark" src="./logo.png" alt="" />
-        <span class="brand-name">WeFinance</span>
+      <div class="header-left">
+        <div class="brand">
+          <img class="brand-mark" src="./logo.png" alt="" />
+          <span class="brand-name">WeFinance</span>
+        </div>
+        <nav class="tabs" role="tablist" aria-label="Workspace views">
+          <button class="tab-btn is-active" data-tab="overview" role="tab" aria-selected="true" data-i18n="tab.overview">
+            Overview
+          </button>
+          <button class="tab-btn" data-tab="ledger" role="tab" aria-selected="false" data-i18n="tab.ledger">
+            Ledger
+          </button>
+          <button class="tab-btn" data-tab="planner" role="tab" aria-selected="false" data-i18n="tab.planner">
+            Planner
+          </button>
+          <button class="tab-btn" data-tab="advisor" role="tab" aria-selected="false" data-i18n="tab.advisor">
+            Advisor
+          </button>
+        </nav>
       </div>
-      <nav class="tabs" role="tablist">
-        <button class="tab-btn is-active" data-tab="overview" role="tab">Overview</button>
-        <button class="tab-btn" data-tab="scan" role="tab">Scan a bill</button>
-        <button class="tab-btn" data-tab="ask" role="tab">Ask the advisor</button>
-        <button class="tab-btn" data-tab="recommend" role="tab">Get recommendations</button>
-      </nav>
+      <div class="header-meta">
+        <span id="energy-pill" class="pill pill-free" title="Core ledger, analytics, CSV import/export, and planner use 0 Energy">
+          <span class="pill-dot"></span>
+          <span id="energy-pill-text">Core: 0 Energy</span>
+        </span>
+        <button id="lang-toggle" type="button" class="btn-subtle btn-compact" aria-label="Switch language">
+          中文
+        </button>
+      </div>
     </header>
 
     <main id="root">
-      <section id="panel-overview" class="panel is-active" role="tabpanel">
+      <!-- Loading indicator before storage hydrate -->
+      <div id="boot-loading" class="boot-loading" role="status" aria-live="polite">
+        <span class="spinner" aria-hidden="true"></span>
+        <span>Loading ledger...</span>
+      </div>
+
+      <!-- ==================== TAB 1: OVERVIEW (0 Energy) ==================== -->
+      <section id="panel-overview" class="panel" role="tabpanel" hidden>
         <div id="overview-empty" class="empty-state" hidden>
           <div class="receipt receipt-blank" aria-hidden="true">
-            <span></span><span></span><span></span>
+            <span></span><span></span><span></span><span></span>
           </div>
           <div class="empty-copy">
-            <h2>Nothing scanned yet</h2>
-            <p>
-              Scan a receipt, bill or payment screenshot. Your budget, monthly totals and
-              categories fill in from what it finds.
+            <span class="pill pill-free"><span class="pill-dot"></span><span data-i18n="badge.free">0 Energy</span></span>
+            <h2 data-i18n="empty.title">Your personal ledger, ready at 0 Energy</h2>
+            <p data-i18n="empty.body">
+              Track spending, budgets, recurring bills, and savings goals locally at zero cost. Use optional AI receipt scan or advisor only when you want a shortcut.
             </p>
-            <button id="overview-empty-cta" type="button">Scan a bill</button>
+            <div class="btn-row">
+              <button id="empty-add-btn" type="button" data-i18n="empty.addManual">+ Add first transaction</button>
+              <button id="empty-sample-btn" type="button" class="btn-secondary" data-i18n="empty.loadSample">Load sample ledger</button>
+              <button id="empty-csv-btn" type="button" class="btn-subtle" data-i18n="empty.importCsv">Import CSV</button>
+              <button id="empty-scan-btn" type="button" class="btn-subtle" data-i18n="empty.scanAi">AI scan receipt</button>
+            </div>
           </div>
         </div>
 
         <div id="overview-content" hidden>
+          <div class="filter-strip">
+            <div class="filter-group">
+              <span class="micro-label" data-i18n="overview.currency">Currency</span>
+              <div id="overview-currencies" class="chip-row" role="group"></div>
+            </div>
+            <div class="filter-group">
+              <label class="inline-select-label" for="overview-month-select">
+                <span class="micro-label" data-i18n="overview.month">Period</span>
+                <select id="overview-month-select" class="compact-select"></select>
+              </label>
+            </div>
+          </div>
+
           <div class="health-card">
             <div class="health-card-row">
               <div class="health-stat">
-                <div class="health-label">Monthly budget</div>
+                <div class="health-label" data-i18n="overview.monthlyBudget">Monthly budget</div>
                 <div class="health-value">
-                  <span id="budget-currency">$</span
-                  ><input
+                  <span id="budget-currency">$</span><input
                     id="budget-input"
                     type="number"
                     min="0"
                     step="1"
+                    aria-label="Monthly budget"
                     title="Click to set your monthly budget"
                   />
                 </div>
               </div>
               <div class="health-stat">
-                <div class="health-label">Spent this month</div>
+                <div class="health-label" data-i18n="overview.spentPeriod">Spent</div>
                 <div class="health-value" id="health-spent"></div>
               </div>
               <div class="health-stat health-stat-remaining">
-                <div class="health-label">Remaining</div>
+                <div class="health-label" data-i18n="overview.remaining">Remaining</div>
                 <div class="health-value" id="health-remaining"></div>
+              </div>
+              <div class="health-stat">
+                <div class="health-label" data-i18n="overview.savingsRate">Savings rate</div>
+                <div class="health-value health-value-sm" id="health-savings-rate"></div>
               </div>
               <div class="health-status">
                 <span id="health-badge" class="badge"></span>
@@ -78,97 +118,397 @@
           </div>
           <p id="overview-currency-note" class="hint" hidden></p>
 
-          <div class="trend-grid">
-            <div class="trend-block">
-              <h2>Monthly spending</h2>
+          <div class="analytics-grid">
+            <section class="surface-block">
+              <div class="block-head">
+                <h2 data-i18n="overview.monthlyTrend">Monthly spending &amp; forecast</h2>
+                <span id="forecast-trend-pill" class="pill pill-neutral" hidden></span>
+              </div>
               <div id="trend-months" class="bar-list"></div>
-            </div>
+              <p id="forecast-note" class="hint micro-note"></p>
+            </section>
 
-            <div class="trend-block">
-              <h2>This month by category</h2>
+            <section class="surface-block">
+              <div class="block-head">
+                <h2 data-i18n="overview.byCategory">Spending by category</h2>
+                <button id="toggle-cat-caps" type="button" class="btn-link" data-i18n="overview.categoryCapsToggle">
+                  Set limits
+                </button>
+              </div>
               <div id="trend-categories" class="bar-list"></div>
-            </div>
+              <p class="hint micro-note" data-i18n="overview.categoryClickHint">Click a category to filter the ledger.</p>
+              <div id="cat-caps-drawer" class="cat-caps-drawer" hidden></div>
+            </section>
+
+            <section class="surface-block">
+              <div class="block-head">
+                <h2 data-i18n="overview.recurring">Recurring bills &amp; subscriptions</h2>
+                <span class="pill pill-free"><span class="pill-dot"></span><span data-i18n="badge.free">0 Energy</span></span>
+              </div>
+              <div id="recurring-list" class="insight-list"></div>
+            </section>
+
+            <section class="surface-block">
+              <div class="block-head">
+                <h2 data-i18n="overview.anomalies">Unusual charges</h2>
+                <button id="reset-trusted-btn" type="button" class="btn-link" hidden></button>
+              </div>
+              <div id="anomalies-list" class="insight-list"></div>
+            </section>
           </div>
         </div>
       </section>
 
-      <section id="panel-scan" class="panel" role="tabpanel" hidden>
-        <label class="dropzone">
-          <input id="scan-file" type="file" accept="image/*" />
-          <svg class="dropzone-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M4 8h3l1.5-2h7L17 8h3v11H4z" />
-            <circle cx="12" cy="13.5" r="3.5" />
-          </svg>
-          <span class="dropzone-title">Choose a photo or drop it here</span>
-          <span class="dropzone-sub">Receipt, bill or payment screenshot. PNG or JPG.</span>
-        </label>
-        <div id="scan-status" class="status" role="status"></div>
+      <!-- ==================== TAB 2: LEDGER (0 Energy + Optional AI Scan) ==================== -->
+      <section id="panel-ledger" class="panel" role="tabpanel" hidden>
+        <!-- Quick Add / Edit Transaction Card (0 Energy) -->
+        <form id="txn-form" class="surface-block" novalidate>
+          <div class="block-head">
+            <h2 id="txn-form-title" data-i18n="ledger.quickAdd">Add transaction</h2>
+            <span class="pill pill-free"><span class="pill-dot"></span><span data-i18n="badge.free">0 Energy</span></span>
+          </div>
+          <div class="txn-form-grid">
+            <label>
+              <span data-i18n="ledger.date">Date</span>
+              <input id="f-date" type="date" required />
+              <span id="err-date" class="field-error" role="alert"></span>
+            </label>
+            <label>
+              <span data-i18n="ledger.merchant">Merchant / Payee</span>
+              <input id="f-merchant" type="text" maxlength="80" required placeholder="e.g. Trader Joe's" data-i18n-placeholder="ledger.merchantPlaceholder" />
+              <span id="err-merchant" class="field-error" role="alert"></span>
+            </label>
+            <label>
+              <span data-i18n="ledger.category">Category</span>
+              <select id="f-category"></select>
+            </label>
+            <label>
+              <span data-i18n="ledger.type">Type</span>
+              <select id="f-type">
+                <option value="expense" data-i18n="ledger.typeExpense">Expense</option>
+                <option value="refund" data-i18n="ledger.typeRefund">Refund / Credit</option>
+              </select>
+            </label>
+            <label>
+              <span data-i18n="ledger.amount">Amount</span>
+              <input id="f-amount" type="number" min="0.01" step="0.01" required placeholder="0.00" />
+              <span id="err-amount" class="field-error" role="alert"></span>
+            </label>
+            <label>
+              <span data-i18n="ledger.currency">Currency</span>
+              <select id="f-currency"></select>
+            </label>
+            <label class="span-2">
+              <span data-i18n="ledger.note">Note (optional)</span>
+              <input id="f-note" type="text" maxlength="140" placeholder="Short memo" data-i18n-placeholder="ledger.notePlaceholder" />
+            </label>
+          </div>
+          <div class="btn-row">
+            <button id="txn-submit-btn" type="submit" data-i18n="ledger.save">Add to ledger</button>
+            <button id="txn-cancel-edit" type="button" class="btn-secondary" hidden data-i18n="ledger.cancelEdit">Cancel</button>
+            <span id="txn-form-status" class="status inline-status" role="status"></span>
+          </div>
+        </form>
 
+        <!-- Data Tools Row: CSV Import / Export / Sample / Optional AI Scan -->
+        <div class="tools-bar">
+          <div class="btn-row">
+            <button id="toggle-csv-btn" type="button" class="btn-secondary" data-i18n="ledger.importCsv">Import CSV</button>
+            <button id="export-csv-btn" type="button" class="btn-subtle" data-i18n="ledger.exportCsv">Export CSV</button>
+            <button id="export-json-btn" type="button" class="btn-subtle" data-i18n="ledger.exportJson">Export JSON</button>
+            <button id="load-sample-btn" type="button" class="btn-subtle" data-i18n="ledger.sampleBtn">Sample data</button>
+          </div>
+          <button id="toggle-scan-btn" type="button" class="btn-ai-toggle" aria-expanded="false">
+            <svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 8h3l1.5-2h7L17 8h3v11H4z" />
+              <circle cx="12" cy="13.5" r="3" />
+            </svg>
+            <span data-i18n="scan.toggle">AI Receipt Scanner</span>
+            <span class="pill pill-ai" data-i18n="scan.estimate">AI · Est. ~1-3 Energy / photo</span>
+          </button>
+        </div>
+
+        <!-- Collapsible 0-Energy CSV Importer -->
+        <section id="csv-drawer" class="surface-block drawer" hidden>
+          <div class="block-head">
+            <h3 data-i18n="ledger.csvTitle">Import CSV or paste bank statement</h3>
+            <span class="pill pill-free"><span class="pill-dot"></span><span data-i18n="badge.free">0 Energy</span></span>
+          </div>
+          <p class="hint" data-i18n="ledger.csvHint">
+            Auto-maps Date, Merchant, Category, Amount, Currency (supports English bank CSVs and WeChat/Alipay exports). Runs 100% locally at 0 Energy.
+          </p>
+          <div class="btn-row">
+            <label class="file-btn">
+              <input id="csv-file-input" type="file" accept=".csv,.tsv,.txt,text/csv,text/plain" />
+              <span data-i18n="ledger.csvFileBtn">Choose .csv / .tsv file</span>
+            </label>
+          </div>
+          <textarea
+            id="csv-paste-input"
+            rows="4"
+            placeholder="Or paste CSV rows here..."
+            data-i18n-placeholder="ledger.csvPastePlaceholder"
+          ></textarea>
+          <div class="btn-row">
+            <button id="csv-import-run" type="button" data-i18n="ledger.csvImportBtn">Import rows</button>
+            <span id="csv-status" class="status inline-status" role="status"></span>
+          </div>
+        </section>
+
+        <!-- Collapsible Optional AI Receipt Scanner -->
+        <section id="scan-drawer" class="surface-block drawer drawer-ai" hidden>
+          <div class="block-head">
+            <h3 data-i18n="scan.toggle">AI Receipt Scanner</h3>
+            <span class="pill pill-ai" data-i18n="scan.estimate">AI · Est. ~1-3 Energy / photo</span>
+          </div>
+          <label class="dropzone" id="scan-dropzone">
+            <input id="scan-file" type="file" accept="image/*" />
+            <svg class="dropzone-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 8h3l1.5-2h7L17 8h3v11H4z" />
+              <circle cx="12" cy="13.5" r="3.5" />
+            </svg>
+            <span class="dropzone-title" data-i18n="scan.dropTitle">Drop a receipt, bill, or payment screenshot</span>
+            <span class="dropzone-sub" data-i18n="scan.dropSub">PNG, JPG, or WebP. Downscaled locally first to keep Energy low.</span>
+          </label>
+          <div id="scan-status" class="status" role="status" aria-live="polite"></div>
+          <div id="scan-staging" class="scan-staging" hidden>
+            <div class="block-head">
+              <strong id="scan-staging-title"></strong>
+              <span id="scan-energy-badge" class="pill pill-neutral" hidden></span>
+            </div>
+            <div id="scan-staging-rows" class="staging-rows"></div>
+            <div class="btn-row">
+              <button id="scan-commit-btn" type="button" data-i18n="scan.commitBtn">Add to ledger</button>
+              <button id="scan-discard-btn" type="button" class="btn-secondary" data-i18n="scan.discardBtn">Discard</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Search & Filter Bar -->
+        <div class="ledger-filters">
+          <input
+            id="filter-search"
+            type="text"
+            placeholder="Search merchant or note..."
+            data-i18n-placeholder="ledger.searchPlaceholder"
+          />
+          <select id="filter-category" aria-label="Filter by category"></select>
+          <select id="filter-currency" aria-label="Filter by currency"></select>
+          <select id="filter-sort" aria-label="Sort transactions">
+            <option value="date_desc" data-i18n="ledger.sortNewest">Newest first</option>
+            <option value="date_asc" data-i18n="ledger.sortOldest">Oldest first</option>
+            <option value="amount_desc" data-i18n="ledger.sortAmountDesc">Highest amount</option>
+            <option value="amount_asc" data-i18n="ledger.sortAmountAsc">Lowest amount</option>
+          </select>
+        </div>
+
+        <div class="ledger-meta-row">
+          <span id="ledger-count-summary" class="hint"></span>
+          <button id="clear-transactions" type="button" class="btn-ghost-danger" hidden data-i18n="ledger.clearAll">
+            Clear all
+          </button>
+        </div>
+
+        <!-- Tactile Receipt Ledger Table -->
         <div class="receipt" id="scan-receipt">
-          <table id="scan-table" class="txn-table" hidden>
-            <thead>
-              <tr>
-                <th>Date</th>
-                <th>Merchant</th>
-                <th class="num">Amount</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-            <tfoot></tfoot>
-          </table>
+          <p id="ledger-empty-msg" class="hint" hidden></p>
+          <div class="table-scroll">
+            <table id="scan-table" class="txn-table" hidden>
+              <thead>
+                <tr>
+                  <th data-i18n="ledger.colDate">Date</th>
+                  <th data-i18n="ledger.colMerchant">Merchant</th>
+                  <th class="num" data-i18n="ledger.colAmount">Amount</th>
+                  <th class="actions-col" data-i18n="ledger.colActions">Actions</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+              <tfoot></tfoot>
+            </table>
+          </div>
         </div>
-        <button id="clear-transactions" type="button" class="btn-ghost-danger">
-          Clear all scanned transactions
-        </button>
       </section>
 
-      <section id="panel-ask" class="panel" role="tabpanel" hidden>
-        <p class="hint">
-          Ask about the transactions you've scanned
-          (<span id="ask-txn-count">0</span> so far).
-        </p>
-        <textarea
-          id="ask-question"
-          rows="3"
-          placeholder="e.g. Where did my money go this month?"
-        ></textarea>
-        <button id="ask-submit" type="button">Ask</button>
-        <div id="ask-status" class="status" role="status"></div>
-        <div id="ask-answer" class="answer" hidden></div>
+      <!-- ==================== TAB 3: PLANNER (0 Energy Calculator + Optional AI Plan) ==================== -->
+      <section id="panel-planner" class="panel" role="tabpanel" hidden>
+        <div class="section-intro">
+          <p class="hint" data-i18n="planner.subtitle">
+            Deterministic cash-flow, emergency fund, and compound growth planner. Instant updates at 0 Energy.
+          </p>
+          <span class="pill pill-free"><span class="pill-dot"></span><span data-i18n="badge.free">0 Energy</span></span>
+        </div>
+
+        <div class="surface-block">
+          <div class="form-grid">
+            <label>
+              <span data-i18n="planner.currency">Currency</span>
+              <select id="plan-currency"></select>
+            </label>
+            <label>
+              <span data-i18n="planner.income">Monthly income</span>
+              <input id="plan-income" type="number" min="0" step="any" placeholder="e.g. 6000" />
+            </label>
+            <label>
+              <span class="label-with-action">
+                <span data-i18n="planner.spending">Monthly spending</span>
+                <button id="plan-sync-spend" type="button" class="btn-link" hidden></button>
+              </span>
+              <input id="plan-spending" type="number" min="0" step="any" placeholder="e.g. 2400" />
+            </label>
+            <label>
+              <span data-i18n="planner.savings">Current savings</span>
+              <input id="plan-savings" type="number" min="0" step="any" placeholder="e.g. 8000" />
+            </label>
+            <label>
+              <span data-i18n="planner.risk">Risk profile</span>
+              <select id="plan-risk">
+                <option value="conservative" data-i18n="planner.riskConservative">Conservative (~4.2%/yr)</option>
+                <option value="balanced" selected data-i18n="planner.riskBalanced">Balanced (~6.8%/yr)</option>
+                <option value="aggressive" data-i18n="planner.riskAggressive">Aggressive (~8.8%/yr)</option>
+              </select>
+            </label>
+            <label>
+              <span data-i18n="planner.horizon">Horizon (years)</span>
+              <input id="plan-horizon" type="number" min="1" max="40" step="1" value="5" />
+            </label>
+            <label>
+              <span data-i18n="planner.goalName">Goal (optional)</span>
+              <input id="plan-goal-name" type="text" maxlength="80" placeholder="e.g. Home down payment" data-i18n-placeholder="planner.goalNamePlaceholder" />
+            </label>
+            <label>
+              <span data-i18n="planner.goalAmount">Target amount (optional)</span>
+              <input id="plan-goal-amount" type="number" min="0" step="any" placeholder="e.g. 50000" />
+            </label>
+          </div>
+        </div>
+
+        <!-- Deterministic Metrics Strip (0 Energy) -->
+        <div class="kpi-strip" id="planner-kpis">
+          <div class="kpi-card">
+            <div class="health-label" data-i18n="planner.metricSurplus">Monthly surplus</div>
+            <div class="kpi-val" id="plan-kpi-surplus">—</div>
+            <div class="hint micro-note" id="plan-kpi-rate"></div>
+          </div>
+          <div class="kpi-card">
+            <div class="health-label" data-i18n="planner.metricEmergency">Emergency cushion</div>
+            <div class="kpi-val" id="plan-kpi-emergency">—</div>
+            <div class="hint micro-note" id="plan-kpi-emergency-sub"></div>
+          </div>
+          <div class="kpi-card">
+            <div class="health-label" id="plan-kpi-projected-label">Projected in 5 yr</div>
+            <div class="kpi-val kpi-highlight" id="plan-kpi-projected">—</div>
+            <div class="hint micro-note" id="plan-kpi-growth-sub"></div>
+          </div>
+          <div class="kpi-card">
+            <div class="health-label" data-i18n="planner.metricGoal">Goal status</div>
+            <div class="kpi-val" id="plan-kpi-goal">—</div>
+            <div class="hint micro-note" id="plan-kpi-goal-sub"></div>
+          </div>
+        </div>
+
+        <div class="analytics-grid">
+          <section class="surface-block">
+            <h2 data-i18n="planner.allocationTitle">Suggested allocation &amp; rationale (0 Energy)</h2>
+            <div id="plan-allocation-bar" class="alloc-bar" aria-hidden="true"></div>
+            <div id="plan-allocation-legend" class="alloc-legend"></div>
+            <ol id="plan-rationale-list" class="rationale-list"></ol>
+          </section>
+
+          <section class="surface-block">
+            <div class="block-head">
+              <h2 data-i18n="planner.growthTitle">Projected growth milestones</h2>
+              <div class="growth-legend">
+                <span><i class="swatch swatch-contrib"></i><span data-i18n="planner.growthLegendContrib">Contributed</span></span>
+                <span><i class="swatch swatch-return"></i><span data-i18n="planner.growthLegendReturn">Compound return</span></span>
+              </div>
+            </div>
+            <div id="plan-growth-bars" class="bar-list"></div>
+          </section>
+        </div>
+
+        <!-- Optional AI Plan Section (Explicitly Triggered & Labeled) -->
+        <section class="surface-block drawer-ai">
+          <div class="block-head">
+            <h2 data-i18n="planner.aiSectionTitle">Optional AI-Tailored Action Plan</h2>
+            <span class="pill pill-ai" data-i18n="planner.aiEstimate">AI · Est. ~1-2 Energy</span>
+          </div>
+          <div class="ai-action-row">
+            <button id="rec-submit" type="button" data-i18n="planner.aiBtn">Generate tailored AI plan</button>
+            <label class="checkbox-label">
+              <input id="rec-deep-toggle" type="checkbox" />
+              <span data-i18n="planner.aiDeepToggle">Deep reasoning (uses more Energy)</span>
+            </label>
+            <span id="rec-energy-badge" class="pill pill-neutral" hidden></span>
+          </div>
+          <div id="rec-status" class="status" role="status" aria-live="polite"></div>
+          <div id="rec-cards"></div>
+        </section>
       </section>
 
-      <section id="panel-recommend" class="panel" role="tabpanel" hidden>
-        <p class="hint">
-          Based on your scanned transactions
-          (<span id="rec-txn-count">0</span> so far) and what you fill in below.
-        </p>
-        <div class="form-grid">
-          <label>
-            Risk profile
-            <select id="rec-risk">
-              <option value="conservative">Conservative</option>
-              <option value="balanced" selected>Balanced</option>
-              <option value="aggressive">Aggressive</option>
-            </select>
-          </label>
-          <label>
-            Monthly income (optional)
-            <input id="rec-income" type="number" min="0" step="0.01" placeholder="e.g. 8000" />
-          </label>
-          <label>
-            Investment goal (optional)
-            <input id="rec-goal" type="text" placeholder="e.g. car down payment" />
-          </label>
-          <label>
-            Investment horizon (optional)
-            <input id="rec-horizon" type="text" placeholder="e.g. 5 years" />
-          </label>
-        </div>
-        <button id="rec-submit" type="button">Get recommendations</button>
-        <div id="rec-status" class="status" role="status"></div>
-        <div id="rec-cards"></div>
+      <!-- ==================== TAB 4: ADVISOR (0 Energy Instant Facts + Optional Streaming AI) ==================== -->
+      <section id="panel-advisor" class="panel" role="tabpanel" hidden>
+        <!-- Instant 0-Energy Q&A Chips -->
+        <section class="surface-block">
+          <div class="block-head">
+            <h2 data-i18n="advisor.instantTitle">Instant financial facts (0 Energy)</h2>
+            <span class="pill pill-free"><span class="pill-dot"></span><span data-i18n="badge.free">0 Energy</span></span>
+          </div>
+          <div class="chip-row">
+            <button type="button" class="chip-btn" data-quick="where" data-i18n="advisor.chipWhere">Where did my money go?</button>
+            <button type="button" class="chip-btn" data-quick="pacing" data-i18n="advisor.chipPacing">How is my budget pacing?</button>
+            <button type="button" class="chip-btn" data-quick="recurring" data-i18n="advisor.chipRecurring">What are my recurring bills?</button>
+            <button type="button" class="chip-btn" data-quick="merchants" data-i18n="advisor.chipTopMerchants">Top merchants</button>
+          </div>
+          <div id="instant-answer" class="answer answer-instant" hidden></div>
+        </section>
+
+        <!-- Zero-Energy Affordability Checker -->
+        <section class="surface-block">
+          <div class="block-head">
+            <h2 data-i18n="advisor.affordTitle">Can I afford this? (0 Energy)</h2>
+            <span class="pill pill-free"><span class="pill-dot"></span><span data-i18n="badge.free">0 Energy</span></span>
+          </div>
+          <form id="afford-form" class="afford-row" novalidate>
+            <input id="afford-item" type="text" maxlength="60" placeholder="Item name (optional)" data-i18n-placeholder="advisor.affordItemPlaceholder" />
+            <input id="afford-price" type="number" min="0.01" step="0.01" placeholder="Price" data-i18n-placeholder="advisor.affordPricePlaceholder" />
+            <button type="submit" data-i18n="advisor.affordBtn">Check</button>
+          </form>
+          <div id="afford-result" class="answer answer-instant" hidden></div>
+        </section>
+
+        <!-- Optional Streaming AI Financial Advisor -->
+        <section class="surface-block drawer-ai">
+          <div class="block-head">
+            <h2 data-i18n="advisor.aiTitle">Ask AI Advisor (optional)</h2>
+            <span class="pill pill-ai" data-i18n="advisor.aiEstimate">AI · Est. ~0.5-2 Energy / question</span>
+          </div>
+          <p id="advisor-context-note" class="hint micro-note"></p>
+          <div id="chat-thread" class="chat-thread" hidden></div>
+          <textarea
+            id="ask-question"
+            rows="3"
+            placeholder="Ask an open-ended question about your finances..."
+            data-i18n-placeholder="advisor.aiPlaceholder"
+          ></textarea>
+          <div class="ai-action-row">
+            <button id="ask-submit" type="button" data-i18n="advisor.aiSubmit">Ask AI</button>
+            <button id="ask-stop" type="button" class="btn-secondary" hidden data-i18n="advisor.aiStop">Cancel</button>
+            <label class="checkbox-label">
+              <input id="ask-deep-toggle" type="checkbox" />
+              <span data-i18n="advisor.aiDeepToggle">Deep reasoning (opt-in)</span>
+            </label>
+            <button id="ask-clear" type="button" class="btn-link" hidden data-i18n="advisor.aiClear">Clear chat</button>
+          </div>
+          <div id="ask-status" class="status" role="status" aria-live="polite"></div>
+        </section>
       </section>
     </main>
+
+    <!-- Non-blocking Undo / Status Toast -->
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+      <span id="toast-msg"></span>
+      <button id="toast-action" type="button" class="toast-btn" hidden></button>
+    </div>
 
     <script type="module" src="./app.js"></script>
   </body>

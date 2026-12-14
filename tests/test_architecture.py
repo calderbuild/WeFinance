@@ -90,10 +90,13 @@ def test_anna_packaged_tools_match_required_host_ids():
         expected_ids[role] = definition["tool_id"]
     assert len(set(expected_ids.values())) == len(expected_ids)
 
-    script = (app_dir / "bundle" / "app.js").read_text()
-    definitions = re.search(r"const\s+TOOL_IDS\s*=\s*\{([^}]+)\}", script)
+    script = (app_dir / "bundle" / "ai-bridge.js").read_text()
+    definitions = re.search(r"const\s+DEFAULT_TOOL_IDS\s*=\s*\{([^}]+)\}", script)
     assert definitions is not None
     ids = re.findall(r"""(\w+)\s*:\s*["']([^"']+)["']""", definitions[1])
     assert sorted(ids) == sorted(expected_ids.items())
-    calls = re.findall(r"""callTool\(\s*TOOL_IDS\.(\w+)\s*,\s*["']([^"']+)["']""", script)
+    calls = re.findall(
+        r"""tool_id\s*:\s*toolIds\(\)\.(\w+)\s*,\s*method\s*:\s*["']([^"']+)["']""",
+        script,
+    )
     assert set(calls) == {(role, method) for role, (_, method) in role_contracts.items()}
