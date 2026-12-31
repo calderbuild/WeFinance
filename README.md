@@ -387,7 +387,7 @@ This project is licensed under the MIT License - see [LICENSE](LICENSE) for deta
 
 WeFinance is built by **Calder (Lin Luo)**, an AI Agent & Evaluation Engineer.
 
-- Website: [https://calderbuild.github.io/](https://calderbuild.github.io/)
+- Website: [https://calderbuilder.com/](https://calderbuilder.com/)
 - GitHub: [@calderbuild](https://github.com/calderbuild)
 - X: [@CalderBuild](https://x.com/CalderBuild)
 - LinkedIn: [Lin Luo](https://www.linkedin.com/in/lin-luo-2bb268454/)
@@ -410,7 +410,7 @@ To cite WeFinance, use GitHub's "Cite this repository" widget (`CITATION.cff`) o
 - [VibeDoc](https://github.com/calderbuild/VibeDoc): AI product manager and architecture agent turning a product idea into PRDs, system diagrams, and coding prompts.
 - [AgentCut](https://github.com/calderbuild/agentcut): Six-agent AI video production pipeline built with FastAPI SSE and FFmpeg.
 - [MD_Audit](https://github.com/calderbuild/MD_Audit): Markdown SEO diagnostic agent pairing deterministic rules with LLM semantic review.
-- [QualityAgent (IEEE IRAI 2026)](https://calderbuild.github.io/about/#research) and [Empirical AI Evaluation Writing](https://calderbuild.github.io/blog/): Research and production failure analyses on multi-agent systems.
+- [QualityAgent (IEEE IRAI 2026)](https://calderbuilder.com/about/#research) and [Empirical AI Evaluation Writing](https://calderbuilder.com/blog/): Research and production failure analyses on multi-agent systems.
 
 ---
 

@@ -8,7 +8,7 @@ authors:
     given-names: "Lin"
     alias: "Calder"
     email: "johnrobertdestiny@gmail.com"
-    website: "https://calderbuild.github.io/"
+    website: "https://calderbuilder.com/"
 repository-code: "https://github.com/calderbuild/WeFinance"
 url: "https://anna.partners/store/@calderbuild/wefinance"
 abstract: "WeFinance is an open-source personal finance agent and bill scanner that uses vision language models to extract structured transaction data from receipt photos and produce budget tracking and spending summaries."
