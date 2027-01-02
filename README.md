@@ -417,3 +417,34 @@ To cite WeFinance, use GitHub's "Cite this repository" widget (`CITATION.cff`) o
 ## Star History
 
 [![Star History Chart](https://api.star-history.com/svg?repos=calderbuild/WeFinance&type=Date)](https://star-history.com/#calderbuild/WeFinance&Date)
+
+
+<!-- COMPLIANCE:SCOPE-AND-DISCLAIMER:START -->
+## Scope, Safety Risks & Disclaimer
+
+### Intended Scope
+This project is an experimental open-source software project for learning, prototyping, and technical demonstration. It is **not** a licensed financial service, investment advisor, accounting/tax advisor, or audited financial/on-chain infrastructure.
+
+### Safety Risks & Known Limitations
+- **No Financial or Legal Advice**: Any analytics, calculations, AI-generated summaries, or trading/budgeting signals produced by this project are for informational purposes only and do **not** constitute investment, financial, legal, or tax advice.
+- **Unaudited Code & Irreversible Loss Risk**: Code, payment integrations, or smart-contract logic in this repository has **not** undergone formal third-party financial or smart-contract security audits. Do not use with real funds, mainnet private keys, or production accounting books without independent auditing and verification.
+- **AI & Data Accuracy**: External market, billing, or LLM-processed data may be delayed, incomplete, or inaccurate.
+
+### Open-Source Liability Disclaimer
+This software is provided free of charge **"AS IS"** under its open-source license without warranty of any kind. Users and downstream operators deploying this software in production or commercial settings assume full and independent responsibility for financial losses, private-key custody, third-party API compliance, and applicable financial/tax/data regulations (including licensing, KYC/AML, and consumer protection). Unlawful or unauthorized use is strictly prohibited.
+
+---
+
+## 功能边界、安全风险与免责声明
+
+### 功能与适用边界
+本项目为面向技术学习、原型验证与开源交流的实验性软件，**不构成**持牌金融服务、投资顾问、财税审计或经第三方安全审计的生产级资金/链上系统。
+
+### 安全风险与已知局限
+- **不构成投资或财税建议**：本项目的统计结果、AI 分析或提示信息仅供技术参考，不构成任何投资、理财、法律或税务决策依据。
+- **未经审计与资产不可逆风险**：仓库内的计算逻辑、支付对接或智能合约代码**未经**专业第三方安全审计。在完成独立审计前，切勿直接接入真实资金、主网私钥或正式财务账套，以免造成不可逆的资产损失。
+- **数据与模型偏差**：第三方数据源及 AI 处理结果可能存在延迟、遗漏或错误，关键账务与交易务必人工复核。
+
+### 开源免责声明
+本项目依据开源协议按**现状（AS IS）**免费提供，不附带任何明示或默示担保。任何个人或机构在商业或生产环境中部署、修改或运营本项目，须自行承担资金安全、私钥保管、金融合规（含牌照、KYC/AML 及数据隐私）与全部运营责任；严禁用于违法违规用途。
+<!-- COMPLIANCE:SCOPE-AND-DISCLAIMER:END -->
